@@ -12,20 +12,27 @@
 #   click it again   -> another window onto the SAME server, never a second one
 #   close the window -> nothing happens to the server or the device
 #   "Release device" -> stops the server, and refuses while a run is going
+#   click during the Command Center's own update -> no server is started: the
+#                       updater starts one when it is done, and the window
+#                       opens onto that one
 #
 # A dock click has NO terminal attached, so anything printed on the way to
 # dying goes nowhere and the icon just bounces. Everything here is teed to a
-# log, and a failure puts the tail of it on screen.
+# log, and a failure is shown in a dialog with the end of the log below it,
+# or, where only a notification can be shown, in a notification that names
+# the log's file. Where neither can be shown, it is in the log alone.
 #
 # IT ALSO CHOOSES THE INTERPRETER, and does not trust PATH to do it. A desktop
-# session's PATH is not the shell's: the owner's terminal resolves `python3` to a
-# conda environment that has bleak, the dock resolves it to /usr/bin/python3,
-# which does not. Trusting PATH means the icon and the terminal run different
-# programs. Same lesson as joystick/joystick.sh, same fix.
+# session's PATH is not the shell's: a terminal may resolve `python3` to an
+# environment that has bleak while the dock resolves it to /usr/bin/python3,
+# which may not. Trusting PATH would let the icon and the terminal run
+# different programs.
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PORT=8080
+# hub.py serves on 8080. COMMAND_CENTER_PORT exists for the tests, whose
+# stand-in for hub.py serves elsewhere, and is set by nothing else.
+PORT="${COMMAND_CENTER_PORT:-8080}"
 URL="http://127.0.0.1:$PORT"
 LOG="${XDG_CACHE_HOME:-$HOME/.cache}/command-center.log"
 PIDFILE="${XDG_RUNTIME_DIR:-/tmp}/command-center.pid"
@@ -35,11 +42,14 @@ say() { echo "$*" >>"$LOG"; }
 say "=== $(date -Is)  hub.sh $* from $HERE"
 
 # Errors have to reach a screen, because there is no terminal behind the icon.
+# A dialog shows the end of the log below what went wrong, and $2, when
+# given, is a sentence that points to it, said in the dialog alone: a
+# notification shows nothing below its text, and names the log's file.
 fail() {
   say "FAILED: $1"
   if command -v zenity >/dev/null 2>&1; then
     zenity --error --no-wrap --title="Command Center" \
-      --text="$(printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
+      --text="$(printf '%s' "$1${2:+ $2}" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
 
 $(printf '%s' "$(tail -n 15 "$LOG")" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')" 2>/dev/null
   elif command -v notify-send >/dev/null 2>&1; then
@@ -91,6 +101,40 @@ if [ "${1:-}" = "--quit" ]; then
 fi
 
 # ---------------------------------------------------------------------------
+# The Command Center's own update.
+#
+# While update.py changes this folder it holds the file .update-under-way here
+# locked, and the lock goes with its process however that ends. It starts the
+# server itself when it is done, the new one, or the one that ran before when
+# the update failed, so a click meanwhile starts none: it waits for that
+# server, up to UPDATE_WAIT_S, and opens a window onto it like one already
+# running. A mark nothing holds was left by an updater that is no longer
+# running, counts as gone, and hub.py removes it as it starts.
+#
+# The lock is tested with flock(1), which takes the same lock update.py takes,
+# or else with the python3 on PATH, as --quit reads the status. Neither is the
+# interpreter chosen below: that choice needs the library, which the update
+# may be installing.
+MARK="$HERE/.update-under-way"
+UPDATE_WAIT_S=300
+# What hub.py says when it is started during an update, word for word as
+# tests/program-update-words.json holds it.
+UNDER_WAY="The Command Center is being updated. It starts by itself when the update is done."
+update_under_way() {
+  [ -e "$MARK" ] || return 1
+  if command -v flock >/dev/null 2>&1; then
+    ! flock -n "$MARK" true 2>/dev/null
+  elif command -v python3 >/dev/null 2>&1; then
+    ! python3 -c '
+import fcntl, os, sys
+fcntl.flock(os.open(sys.argv[1], os.O_RDONLY), fcntl.LOCK_EX | fcntl.LOCK_NB)
+' "$MARK" 2>/dev/null
+  else
+    return 1
+  fi
+}
+
+# ---------------------------------------------------------------------------
 # Start the server, unless one is already serving.
 #
 # hub.py binds 127.0.0.1:8080 unconditionally, so a second instance dies on
@@ -98,23 +142,60 @@ fi
 # why this checks first and opens another window onto the running one instead.
 if hub_up; then
   say "hub already serving on $PORT"
+elif update_under_way; then
+  say "    $UNDER_WAY"
+  until hub_up; do
+    [ "$SECONDS" -lt "$UPDATE_WAIT_S" ] || fail "The server did not come up on $URL within $UPDATE_WAIT_S s."
+    sleep 0.5
+  done
+  say "    the server is up"
 else
-  # What the server cannot start without, per host/README.md. Probed with
+  # What the server cannot start without. Probed with
   # importlib.util.find_spec, which LOCATES a module without executing it:
   # importing numpy for real, once per candidate, would add seconds to a launch.
   # pyserial and scipy are optional and deliberately not required here.
-  # `intomind` is the instrument API, which lives in its own repository since
-  # the 2026-08-19 split and is installed rather than found on a relative path.
-  # An interpreter that has aiohttp but not intomind now fails this probe with
-  # a dialog naming the missing package, instead of dying on an ImportError
-  # with no terminal attached.
+  # `intomind` is the IntoMind library, which is installed rather than found on
+  # a relative path.
+  # An interpreter that has aiohttp but not intomind fails this probe with a
+  # dialog naming the missing package, rather than an ImportError with no
+  # terminal attached.
+  #
+  # An interpreter that has them all is then asked the version of its
+  # intomind library, which it imports for that, and the version is judged by
+  # the program's own rule, library_too_old in hub.py, read out of hub.py
+  # itself, so the launcher never starts the program on a library the
+  # program refuses. Modules are looked for where the program looks for
+  # them, its own folder first.
   REQUIRED="aiohttp bleak numpy intomind"
 
-  probe() {   # $1 = interpreter; prints the modules it is missing
+  # $1 = interpreter. Prints, separated by tabs, "missing" and the modules it
+  # is missing; or "old", the library the program needs, what this one has,
+  # and the program's sentence; or nothing when it has everything. One that
+  # cannot run the probe to its end prints nothing either, and the program
+  # it starts says what is wrong in the log, which the dialog shows.
+  probe() {
     "$1" -c '
-import importlib.util, sys
-print(" ".join(m for m in sys.argv[1:] if importlib.util.find_spec(m) is None))
-' $REQUIRED 2>/dev/null
+import ast, importlib.util, re, sys
+here = sys.argv[1]
+sys.path[0] = here
+missing = [m for m in sys.argv[2:] if importlib.util.find_spec(m) is None]
+if missing:
+    print("missing", " ".join(missing), sep="\t")
+    sys.exit()
+path = here + "/hub.py"
+with open(path, encoding="utf-8") as f:
+    tree = ast.parse(f.read(), path)
+rule = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "library_too_old"
+        or isinstance(n, ast.Assign) and {getattr(t, "id", None) for t in n.targets} & {"LIBRARY_NEEDED", "_PRE_RELEASE"}]
+found = {"re": re}
+exec(compile(ast.Module(rule, []), path, "exec"), found)
+import intomind
+version = getattr(intomind, "__version__", None)
+said = found["library_too_old"](version)
+if said:
+    has = f"intomind {version}" if version else "an intomind library that states no version"
+    print("old", found["LIBRARY_NEEDED"], has, said, sep="\t")
+' "$HERE" $REQUIRED 2>/dev/null
   }
 
   # In order, so an explicit answer always beats a guess. Environments are
@@ -128,14 +209,26 @@ print(" ".join(m for m in sys.argv[1:] if importlib.util.find_spec(m) is None))
     [ -x "$d" ] && CANDIDATES+=("$d")
   done
 
-  PY=""; REPORT=""
+  # The first that has every module and a library new enough. Where some have
+  # every module and none a library new enough, the program's own sentence
+  # is said, of the first of them.
+  PY=""; REPORT=""; OLD=""; NEEDED=""
   for c in "${CANDIDATES[@]}"; do
     [ -n "$c" ] && [ -x "$c" ] || continue
-    miss="$(probe "$c")"
-    if [ -z "$miss" ]; then PY="$c"; break; fi
-    REPORT="$REPORT
-  $c — missing:$miss"
+    IFS=$'\t' read -r kind first has said <<<"$(probe "$c")"
+    case "$kind" in
+      missing) REPORT="$REPORT
+  $c — missing: $first" ;;
+      old) [ -n "$OLD" ] || { OLD="$said"; NEEDED="$first"; }
+           REPORT="$REPORT
+  $c — $has" ;;
+      *) PY="$c"; break ;;
+    esac
   done
+  [ -n "$PY" ] || [ -z "$OLD" ] || fail "$OLD
+Tried:$REPORT
+
+Install the intomind library $NEEDED or later, or set COMMAND_CENTER_PYTHON to an interpreter that has it."
   [ -n "$PY" ] || fail "No Python has everything the Command Center needs ($REQUIRED).
 Tried:$REPORT
 
@@ -158,7 +251,12 @@ Install the missing package, or set COMMAND_CENTER_PYTHON to an interpreter that
     kill -0 "$(cat "$PIDFILE")" 2>/dev/null || break
     sleep 0.2
   done
-  [ -n "$ready" ] || fail "The server did not come up on $URL within 15 s."
+  if [ -z "$ready" ]; then
+    if kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+      fail "The server did not come up on $URL within 15 s."
+    fi
+    fail "The server stopped as it started." "What it said is below."
+  fi
 fi
 
 # ---------------------------------------------------------------------------

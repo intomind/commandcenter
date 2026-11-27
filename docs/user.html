@@ -1,4 +1,5 @@
 <!doctype html><meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
 <title>User guide - Neuroscientific Command Center</title>
 <link rel=stylesheet href="/docs/_style.css">
 <header>
@@ -10,55 +11,130 @@
 <main>
 
 <h1>User guide</h1>
-<p class=lede>How to record and analyze a session with your IntoMind device.</p>
+<p class=lede>How to record and analyze sessions with your devices.</p>
 
 <h2>Connecting</h2>
-<p>The Command Center never connects by itself. When it opens with nothing
-connected, it lists every device it hears, as each one answers, by its name
-and its address, with the one you picked last time first. When two share a
-name, the later ones are numbered. Click the one you mean, and only that one
-is connected. <b>Connect</b> lists them again at any time.</p>
+<p>The Command Center never connects by itself. When the program serves the
+page and nothing is connected, the page opens on a list of every device it
+hears, as each one answers, by its name and its address, with the one you
+picked last time first. When two share a name, the later ones are numbered.
+Click the one you mean, and only that one is connected. <b>Connect</b>, or <b>Add device</b>
+once a device is connected, lists them again. Opened on its own, the page
+lists nothing until you press <b>Connect</b>, and then your browser lists the
+devices in its own chooser.</p>
 <p>The indicator at the top of the window tells you where things stand:</p>
 <table>
   <tr><th>Indicator</th><th>Meaning</th></tr>
   <tr><td>No device</td><td>Nothing is connected. Press <b>Connect</b> and pick your device.</td></tr>
   <tr><td>Connecting</td><td>The device you picked is being connected.</td></tr>
-  <tr><td>Your device, streaming</td><td>Connected. The traces are live.</td></tr>
-  <tr><td>Recording</td><td>An experiment is running and data is being written to disk.</td></tr>
+  <tr><td>Your device, streaming</td><td>Connected and streaming. The traces are live.</td></tr>
+  <tr><td>Your device, connected, not streaming</td><td>Connected, and the device is not sending samples.</td></tr>
+  <tr><td>Your device, taking an update</td><td>The device is taking an update, and the Command Center sends it nothing else until the update ends.</td></tr>
+  <tr><td>Your device, restarting for an update</td><td>The device is restarting during its update, and is connected again by itself.</td></tr>
+  <tr><td>Recording</td><td>An experiment is running. Its samples are held in memory and saved to disk when each recording ends.</td></tr>
+  <tr><td>Plugged in</td><td>The device is on USB power, so it stopped: it does not record while plugged in. Unplug it and the traces come back by themselves.</td></tr>
 </table>
+<p>Between each connected device's light and its name is its battery: a cell
+filled to the charge, then the number, such as 61%, as the device last
+reported it. A device that reports no battery shows none.</p>
 <p>While a device is connected the button reads <b>Disconnect</b>. It asks
-before it lets go, and it waits while a recording runs. You would use it to
-hand the device to another program, because only one program can hold the
-link at a time.</p>
+before it lets go, and it cannot be pressed while that device is recording.
+You would use it to hand the device to another program.</p>
+
+<h3>Several devices at once</h3>
+<p>The page holds several devices at once, whether the Command Center
+program serves it or it is opened on its own, in Chrome or Edge. <b>Add
+device</b> connects another beside those connected: the program lists what
+is on the air, and a browser opens its own chooser. Every connected device is
+listed at the top of the window, and every one is drawn live, each trace
+labeled with its device. Click one in the list to see its settings, its
+contact, its model and where it sits.</p>
+<p>To record from several devices together, tick each one under <b>record
+from</b> in the Experiment panel, and say who wears each, beside it. The
+experiment runs on all of them at once, and each device is saved as its own
+recording with the same events, named by the run and by the device, with who
+wore it and the names of the others made with it, so the recordings line up
+afterwards. If one device drops out, its recording says so and the others
+carry on. Served by the program, nothing connects again by itself: press
+<b>Connect</b> and pick the device once it is back. Opened on its own, the
+page tries to connect it again for a minute, and the device is then used as
+it was. A device
+plugged in while it records stops there, since it does not record on USB
+power, and its recording is kept whole and says so.</p>
+<p>Several experiments can run at once, each on its own devices. Each run
+going has a panel of its own under <b>Run experiment</b>, with its devices,
+its Stop, its markers, its cue and its progress, and Run stays offered while
+a device is free. A run is refused a device another run is recording at
+that moment, because a second recording would restart its count in the
+middle of the first, and in a browser such a device is not offered until its
+run ends. A run is also refused a device taking an update. With more than
+two devices connected, or two streaming above 250 samples per second, the
+page says so above the traces. The Command Center was tested with two
+devices streaming 250 samples per second each on one computer. Nothing is
+refused, so watch each recording for gaps.</p>
 
 <div class="note warn">
-  <p><b>One program at a time.</b> If a second program connects to the same
-  device, both may receive every sample twice. Close one of them. Restarting
-  Bluetooth appears to fix this, but only because it drops the other
-  connection.</p>
+  <p><b>Another program listening.</b> If another program on this computer
+  also listens to the device, each packet arrives twice. The library drops
+  the copies, so the traces and any recording are intact, and the page says
+  above the traces that another program is listening. Close that program if
+  it should not be listening.</p>
 </div>
 
 <h2>Detail level</h2>
 <p>The <b>Basic</b>, <b>Intermediate</b> and <b>Advanced</b> buttons change how
 much the page shows you. They never change what the device does, and switching
 between them will not alter a recording in progress.</p>
-<p>Every setting your device reports is stated at every level, because what
-the instrument was set to is part of what a recording means. What changes is
-what you may alter: Basic states them and changes nothing, Intermediate lets
-you set the everyday ones, and Advanced adds the diagnostics that are only
-meaningful on a bench.</p>
+<p>Each level shows in BCI settings what is needed at it, and whatever it
+shows of a setting you may change there, where the device lets it be
+changed:</p>
+<ul>
+  <li><b>Basic</b> shows what a first-time user needs: the device's name,
+  state, battery and firmware, its name to change, <b>Identify this
+  device</b>, the electrode contact check, the mains region, the head and
+  predictions on or off, and the update. An experiment offers only settings
+  such as its length, its repetitions and its trials.</li>
+  <li><b>Intermediate</b> adds what a person who records changes: the
+  device's hardware, channels, resolution and link, its battery's voltage,
+  <b>Read again</b> and <b>Forget other computers</b>, the Configuration
+  list with the gain, the sample rate, contact detection and the light, the
+  device's filter chain, how often the model works on a window, what the
+  model reads, your slots, Embeddings and your own training. It offers every
+  setting of an experiment, and shows the window and scale of the
+  traces.</li>
+  <li><b>Advanced</b> adds what an engineer reads: the device's vendor and
+  protocol and how it started, the settings a device marks for Advanced,
+  such as the signal source and the bias, what the model is made of, a
+  chain of the model's own, and a tab of the device's own diagnostics,
+  Diagnostics. It shows the filters and parameters of an analysis.</li>
+</ul>
+<p>At every level the traces say when the signal is not the electrodes and
+when contact detection is on.</p>
 
 <h2>BCI settings</h2>
-<p>Open the settings drawer from the top right. What it holds depends on what your device says it can do.</p>
+<p>Open BCI settings from its row of tabs under the header: Device, Signal, Model, Diagnostics and Update. What it holds depends on what your device says it can do.</p>
 
 <h3>Connected device</h3>
 <p>What the device reported about itself: how many channels, its resolution, its
-firmware version. Read-only.</p>
+firmware version. Read-only. Below them is the device's state: streaming,
+recording, taking an update, plugged in, or connected and not streaming, and
+which signal it streams when that is not the electrodes. Each device's tab and
+trace say the same.</p>
+<p>An IntoMind device also says which of its two firmware slots it started
+from, whether the firmware there has confirmed itself, why it started and how
+many times, and, on a device that measures its battery, what the battery is
+doing. <b>Read again</b> asks it again.</p>
+<p><b>Forget other computers</b> has an IntoMind device forget every computer
+paired with it except this one. Each of the others has to pair again before it
+can connect, and the device forgets them when this computer next lets it go.
+The page asks first, naming the device.</p>
 
 <h3>Configuration</h3>
 <p>The instrument's actual configuration, read back from the device rather than
 remembered from what was last requested. If a setting shows as unknown, the
-device has not answered for it, and the app will say so rather than guess.</p>
+device has not answered for it, and the app says so rather than guess. A
+setting the device cannot report, such as the bias, shows what this computer
+last set.</p>
 <table>
   <tr><th>Setting</th><th>What it does</th></tr>
   <tr><td>Gain</td><td>How much the signal is amplified before it is digitized.
@@ -71,6 +147,10 @@ device has not answered for it, and the app will say so rather than guess.</p>
     instrument rather than a recording of you.</td></tr>
   <tr><td>Contact detection</td><td>Whether the device watches for an
     electrode coming off. See below.</td></tr>
+  <tr><td>Bias</td><td>Off, on or loop open, on a device that drives a bias
+    electrode, changed in Advanced. It is off at power on. The
+    device cannot report it, so the page shows what this computer last set,
+    and unknown before this computer sets it.</td></tr>
 </table>
 <p>Only the settings your device reports are shown. A device that offers fewer
 of them shows fewer, and one that offers something this guide does not list
@@ -78,48 +158,201 @@ shows that too, under the name the device gave it.</p>
 
 <h3>Electrode contact</h3>
 <p>This appears only if your device can detect an electrode coming off. Press
-<b>Check electrode contact</b> to test each electrode once. The check briefly
-passes a very small current through the electrodes, which you will not feel.</p>
+<b>Check electrode contact</b> to test each channel's electrode once, and the
+page says of each channel whether its electrode is attached or off. The
+reference electrode has no reading of its own, so the check does not test it.
+The check passes a very small current through the electrodes for three
+seconds, which you will not feel.</p>
 <p>You can also leave detection on, from the Configuration list, and then the
-page tells you the moment an electrode comes off during a recording. The cost
-is that the same small current flows the whole time, and it disturbs the signal
-the electrodes are measuring. On a marginal electrode it can flatten a channel
-entirely. That is why it is off unless you turn it on.</p>
-<p>Two independent indicators are reported separately, and they can disagree.
-That disagreement is information, not a fault: one detects an electrode that is
-completely disconnected, the other looks at the voltage the skin contact
-develops. A pair of electrodes can be in contact and still show a small voltage
-difference, so a low reading does not on its own mean a bad contact.</p>
+page tells you when an electrode comes off during a recording. The device
+judges each electrode about twice a second. The cost is that the same small
+current flows the whole time, and it may distort the signal the electrodes are
+measuring. It is off unless you turn it on. On the
+IntoMind One the device samples at gain 1 while contact detection is on, and
+a gain chosen meanwhile takes effect when contact detection goes off.</p>
+<p>From firmware 1.4.6 the IntoMind One first judges its electrodes 0.512
+seconds after its stream starts with detection on, or later where samples were
+lost before then. Until then each trace says
+contact unknown, and a check reads only what came after.</p>
+<p>The IntoMind One cannot check electrode contact on firmware older than
+1.4.6. On such a device the page offers no check, and the Configuration list
+offers no contact detection. In place of each it says, with the device's own
+version: <i>This device's firmware (1.4.5) cannot check electrode contact.
+Update it to 1.4.6 or later.</i></p>
+<p>Whenever detection is on, for a check or left on, the device's traces say
+<i>Contact detection is on. The signal may be distorted.</i></p>
 
 <h3>Model</h3>
 <p>This appears only if your device carries a model. A model turns a few
-seconds of signal into an answer, on the device, without sending anything
-anywhere. The answer comes from a <b>head</b>, which is a small set of weights
-trained for one question, and your device holds several of them in numbered
+seconds of signal into an answer on the device itself, and the device sends
+that answer to this computer. The answer comes from a <b>head</b>, which is a
+small set of weights trained for one question, and your device holds several of them in numbered
 slots.</p>
-<p>Pick a head, turn predictions on, and the output appears under the traces
+<p>Pick a head, turn predictions on, and the output appears above the traces
 with the head that produced it. If the window it was computed from had a gap in
 it, or an electrode was off, the page says so beside the number, because that
 output is worth less than one from a clean window.</p>
-<p>Heads are trained from a recording with the instrument library and uploaded
-from there. There is no way to train one from this page, and there should not
-be: what a head does on your device has to match what it does on the host
-exactly, and one implementation is how that stays true.</p>
+<p>To train a head, run the <b>head_training</b> experiment. It cues two states
+in turn, eyes open and eyes closed for example, and trains a head on the
+model's output for the windows of each. Its parameters are the pair of states, the
+number of reps and the length of each. With the pair set to <b>own</b>, you
+write the states yourself, one to a line as a name, a bar and the words that
+cue it. It needs the model to work on every window, and if the model is set
+to work on fewer, the page offers to change that before the run. When the run ends the page says how the head did on windows it never
+trained on, beside what guessing would score, or why no head was trained.
+Nothing goes on the device until you choose one of your slots and press
+<b>Upload</b>. With <b>and select it</b> ticked, as it is at first, the head
+is also selected. Slot 0 holds your device's own head and is never offered. The run's labeled windows can be
+downloaded from the same place, to keep or to train from again.</p>
+<p>You can also train your own way. In the Model tab of BCI settings, <b>train from a
+file</b> takes a file of labeled embeddings, in the layout head training saves,
+and scores the head it trains the same way. <b>Upload a head file</b> takes a
+head that was trained anywhere else and puts it on the device unchanged, in
+the slot you choose. <b>Remove</b> takes a head out of one of your
+slots. When the device refuses a head, the page says why in a plain
+sentence, such as that the head's dimensions do not fit this device.</p>
+<p>Beside <b>Upload a head file</b>, under <i>Heads from IntoMind</i>, the page
+lists the heads IntoMind offers for the model your device runs, each by its
+name and what it gives, such as <b>age</b>, age in years. They come from
+download.intomind.com, under the model's own address,
+<code>model/mu-171k/</code>, and the list is read when the device connects.
+Press a head's name and the page fetches it then, and shows it as it shows a
+head file of your own: you choose one of your slots, empty or replacing
+what it holds, and press <b>Upload</b>, and the device checks that it fits
+its model. If the head cannot be fetched, the page says so, with the reason
+where it is known. A device that runs another model is offered none of
+these, and your own files work as before.</p>
+<p>From Intermediate the panel also says what the model reads, and you can
+point it at the stream as it is or at the natural signal before any filter.
+In Advanced you can also point it at a chain of its own, which only the model
+reads and which leaves the stream as it is, written like the device's own
+chain. The device keeps the choice until predictions are turned off.</p>
+
+<h3>Update</h3>
+<p>This appears only if your device takes an update. It shows the firmware
+your device runs, and the model on a device with room for one, each beside
+what IntoMind offers at download.intomind.com, or <i>Up to date</i>. The model
+is shown by its name, such as Mu 171K. What the site offers is read when the
+device connects. Press <b>Check again</b> to read it once more. A device
+that gives no answer about its model shows no model line, and <b>Check
+again</b> asks it again. A button appears for each that differs, and only
+that is fetched. The firmware and the model update separately.</p>
+<p>Firmware is offered only to the device it is built for. The site lists
+each device it serves by the hardware version the device reports. For a
+device it does not list, or one that reports no hardware version, the
+section shows the firmware it runs and reads <i>No update is offered for
+this device.</i>, with <b>Check again</b> to read the list once more and no
+button that updates.</p>
+<p>Each button runs its whole update with no second press:</p>
+<ul>
+  <li><b>Update the firmware to 1.4.6</b> puts the new firmware in both of the
+  device's copies, the one it runs and its backup. The device restarts twice
+  and connects again by itself. Keep it switched on and close by until the
+  page says it is done.</li>
+  <li><b>Finish the update</b> appears when the backup copy does not hold the
+  firmware the device runs yet, as after an update that stopped in its second
+  step. The section then reads <i>The update is not finished: the backup copy
+  does not hold 1.4.6 yet.</i> It writes the backup copy alone.</li>
+  <li><b>Change the model to Mu 171K</b> replaces the model on the device and
+  restarts it once. Before it starts, the page names the heads in your slots
+  that were not trained with the new model, so they won't fit it, and asks
+  whether to go on. They stay in their slots. Heads come from your own files,
+  from training them in the page, or from IntoMind's heads for the model, and
+  you load, remove and select them in the Model tab of BCI settings.</li>
+  <li><b>Install model Mu 171K</b> appears when the section reads <i>The model
+  on the device does not run.</i>, as after a model change that stopped while
+  the model was being sent. It installs the model. Recording and streaming
+  work without one.</li>
+</ul>
+<p>The model is changed or installed only on a device that runs firmware
+1.4.7 or later. On older firmware the section still shows the model's line,
+with no button, and reads <i>Update the firmware to 1.4.7 or later first.</i>
+where download.intomind.com offers the device a firmware of at least
+1.4.7.</p>
+<p>An update is refused under 5% battery unless the device is plugged in:
+charge it, or plug it in, and press again. Every file the update needs is
+fetched before anything is sent, so a file that cannot be fetched leaves the
+device as it was. Each step says what it does, such as <i>Step 1 of 2.
+Sending firmware 1.4.6 to the device: 42%.</i>, and the device's state reads
+<i>Taking an update</i>, or <i>Restarting for an update</i> while it restarts.
+The update ends with <i>Done.</i> and what the device runs. After a restart
+the device's built-in head is selected again, and the page says so when you
+had selected another.</p>
+<p>When an update stops, the page says why where that is known, what the
+device runs, and what to press, in the section and in an error notice, which
+you can report as an issue. Pressing the same button again sends the file
+again. If the update stopped while the device was still connected, the device
+dropped what it had received, and the file is sent from the start. If the link
+to the device dropped, a device that still holds part of the same file carries
+on from where it stopped. When what download.intomind.com offers, read again at your press,
+leaves nothing to update, the update ends with nothing sent and the section
+shows what is true. If the device has not come back after a restart, keep it switched on
+and close by and press <b>Connect</b>: the update carries on. If the page says
+the device starts the new firmware the next time it is switched on, switch it
+off and on, then press <b>Connect</b>.</p>
+<p>While an update runs, the Command Center sends the device nothing else: its
+controls are disabled, and any other request is answered that it is taking an
+update.
+<b>Disconnect</b> asks first, and stops the update. Your other devices work as
+before. Opened on its own in a browser, the page asks before it is closed or
+reloaded during an update, and another tab cannot take the device until the
+update ends.</p>
+<p>When what download.intomind.com offers cannot be read, the page says so,
+and offers nothing until <b>Check again</b> reads it.</p>
+<p>The page keeps your screen on while its window is in front, and lets it
+sleep when the window is hidden or you are in another one. A recording, a run
+or an update carries on either way.</p>
+
+<h3>Diagnostics</h3>
+<p>In Advanced, a tab of the device's own diagnostics, each only on a device
+that offers it. Reading one changes nothing on the device.</p>
+<table>
+  <tr><th>Diagnostic</th><th>What it says</th></tr>
+  <tr><td>The converter's registers</td><td>How the analog converter is set, in
+    words. The live view pauses for the read.</td></tr>
+  <tr><td>The bias output</td><td>What the device measured of the bias output
+    over its own window, in millivolts.</td></tr>
+  <tr><td>The stage kinds</td><td>The kinds of stage the device's chains may be
+    built of, from its own catalog.</td></tr>
+</table>
 
 <h2>Running an experiment</h2>
-<p>Choose a protocol in the Experiment panel on the left, set its parameters,
-and press <b>Run experiment</b>. Cued protocols speak their instructions aloud,
-so you can keep your eyes closed or fixed where the protocol asks.</p>
+<p>Choose an experiment in the Experiment panel on the left, set its
+parameters, and press <b>Run experiment</b>. Cued experiments speak their
+instructions aloud, so you can keep your eyes closed or fixed where the
+experiment asks. Experiments and analyses the program loaded from files of your own are in the lists,
+marked as yours, and the panel says what was loaded and what failed to
+load.</p>
+<p>Opened on its own, in Chrome or Edge, the page loads a JavaScript file of
+yours instead: choose it under <b>load your own experiments and analyses</b>
+at the top of the Experiment panel. The file is a module that imports the
+package by its name and registers with it, as the developer guide shows.
+What it registered appears in the lists at once and runs like the rest, on
+one device or several, a file that fails is reported with its error and its
+line, and nothing is loaded from anywhere but the file you chose.</p>
 <p>An experiment never changes your instrument settings. It records at whatever
 the device is configured to, so the settings you chose are the settings you
 get.</p>
 <p><b>Markers</b> let you timestamp something during a recording. Each name you
 add becomes a button, and pressing it records the moment you pressed it.</p>
-<p><b>Stop</b> ends a run early. What was recorded up to that point is kept and
-marked as stopped early.</p>
+<p><b>Stop</b> ends a run early. What was recorded up to that point is kept
+as a recording. Nothing in the recording marks it as stopped early.</p>
+
+<h3>Where the device sits</h3>
+<p>For a device whose wiring is known, the Experiment panel asks where the device
+sits before it records, in a list beside <b>Run experiment</b>: every position of
+the 10-10 system, front to back, and <b>other</b> for anywhere else. Run waits
+until you choose one, and for other until you say where it sits in your own
+words.</p>
+<p>Under the position you chose, the page shows what was measured beneath it.
+You can change that, and the regions you choose are recorded as yours, never as
+measured. A notes field takes anything else worth writing down. Every recording
+then says where the device sat, and the choice stays for the next recording.</p>
+<p>A device whose wiring is not known shows no list, and its recordings say
+nothing of where it sat.</p>
 
 <h2>Recordings and analysis</h2>
-<p>Every run is written to disk before any analysis touches it, along with the
+<p>Every recording is saved to disk when it ends, before any analysis touches it, along with the
 full instrument configuration and any event markers. Recordings are listed in
 the Analysis panel on the right, newest first, with a badge showing whether
 their contents still match the checksum written when they were recorded.</p>
@@ -131,17 +364,53 @@ returning to a recording is immediate however long it is.</p>
 does not match how the recording was made, the page says so, because the result
 is unlikely to be meaningful. A general recording has no expected analysis, so
 any choice is legitimate and nothing is said.</p>
+<p>The <b>contact</b> analysis of a recording shows each channel's contact
+as the device judged it: contact where the device found the electrode on in
+at least three quarters of the samples it checked, and no contact where it
+did not. Beside it are each channel's DC offset and AC level. Where no
+sample's contact was checked, as in a recording made with detection off, or
+on an IntoMind One with firmware older than 1.4.6, every channel reads not
+checked and the page says that the device did not check electrode contact
+during the recording.</p>
+<p>Recordings made together are listed as one group, with the others made
+with each beside it, and clicking the group's head selects all of them. With
+several selected, an analysis marked as taking them together runs once on
+all of them, and any other runs on each in turn, every result shown under
+its recording's name. The spectrum of several is drawn as one overlay.</p>
+<p>The <b>psd</b> analysis draws each channel's spectrum, and its table gives
+each channel's median power spectral density from 5 to 45 Hz, taken from
+the same spectrum as the curves. The note under the table says whether that
+spectrum is of the signal through the analysis's filters, naming each filter
+that is on, or of the unfiltered signal. The spectrum drawn beside any other
+analysis is of the unfiltered signal.</p>
 
 <h3>Filters and parameters in analysis</h3>
 <p>These apply to the analysis only. The recording on disk is never changed, so
 you can analyze the same data several ways without losing anything.</p>
+<p>Each is a number, or one of the choices offered. One left empty takes the
+analysis's own default. A setting that is not a number, or is outside the range
+the analysis can compute with, such as a negative frequency or a band whose low
+edge is not below its high edge, is refused before the analysis runs, in a
+sentence that names the setting. A filter that cannot be made at the
+recording's sample rate, such as a high-pass at or above half that rate, a
+setting whose range depends on that rate, such as an alpha band whose low
+edge is at or above half of it, and a recording too short for the filters
+asked for, or for a spectrum, are refused when the analysis runs, in a
+sentence that says why.</p>
+<p>A number one of the analyses that come with the Command Center could not
+compute shows as a dash, and a sentence that gives it says it could not be
+computed. A p-value is one where the test gives none, as it can where every
+paired difference is 0. The result of an analysis of your own shows as it
+came, so a number it could not compute reads null.</p>
 
 <h2>Exporting</h2>
 <p>Choose what to export, then a format. Six are offered.</p>
 <table>
   <tr><th>Format</th><th>What it is</th></tr>
-  <tr><td>NPZ</td><td>A numpy archive: microvolts, both clocks, the marks and
-    the manifest. The natural choice for analysis in Python.</td></tr>
+  <tr><td>NPZ</td><td>A numpy archive: each channel's values in microvolts,
+    this computer's clock and the device's clock, the marks and the
+    manifest.
+    The natural choice for analysis in Python.</td></tr>
   <tr><td>EDF+</td><td>The clinical container almost everything reads. Sixteen
     bits wide.</td></tr>
   <tr><td>BDF+</td><td>The same container at twenty-four bits, which is as wide
@@ -155,7 +424,8 @@ you can analyze the same data several ways without losing anything.</p>
 <p>After each export the page reports what that file cost, measured on the file
 it just wrote rather than claimed about the format: how many samples it holds,
 whether every sample came back at the value it was recorded at, and the largest
-error if not. A recording that fails its own checksum is not exported at all.</p>
+error if not, in microvolts. A recording that fails its own
+checksum is not exported at all.</p>
 <p>In BDF and EDF every sample stays at the time it was recorded. Where samples
 were lost, the file fills the hole with a placeholder that repeats the last
 recorded value and labels it <code>BAD_ACQ_SKIP</code>, the label MNE gives
@@ -163,25 +433,75 @@ such a hole, and the page says how many samples it filled. A program that does
 not know the label shows a hole as a flat line. These files are made of whole
 blocks of about a second, and the last block is completed after the last sample
 the same way, so no recorded sample is cut, and the page says how many
-placeholders that took. With a library older than 1.4.1, which cut the last
-partial block, the page says how many recorded samples were left out. A recording that begins
-with samples from before it started is exported from its start, and the page
-says how many samples it left out.</p>
+placeholders that took. If a file leaves out recorded samples at its end,
+the page says how many. A recording whose sample count starts again within
+its first second begins with samples from before the count was reset. It is
+exported from the reset, and the page says how many samples it left out.</p>
 <p>Every format carries electrode contact where detection was on during the
 recording, and only there, because a reading of "attached" means nothing when
-nothing was checking. CSV and TSV add a column per channel: 1 where the
-electrode was off, 0 where it was attached, and empty where detection was off.
+nothing was checking. CSV and TSV add a column for each channel the
+recording's lead-off covers, every channel of an IntoMind One: 1 where the
+electrode was off, 0 where it was attached, and empty where detection was off
+or the device had not yet judged contact.
 BDF and EDF label each stretch an electrode was off <code>BAD_LEADOFF</code>,
-which MNE treats as bad. The page says whether contact was checked. A recording
-made before this was kept says it is not known.</p>
+which MNE treats as bad. The page says whether contact was checked, and says
+it is not known for a recording whose manifest does not say. A recording made
+on an IntoMind One whose firmware is older than 1.4.6 has no contact column in
+CSV or TSV and no lead-off label in BDF or EDF, and the page says its contact
+was not checked.</p>
 <p><b>Data</b> exports the recording. <b>Analysis</b> exports the result you are
 looking at. <b>Data + analysis</b> exports both.</p>
 
 <h2>Deleting a recording</h2>
-<p><b>Delete</b> removes the selected recordings permanently, along with their
-metadata, events and checksums. It cannot be undone, and you will be asked to
+<p><b>Delete</b> removes the selected recordings permanently, along with every
+file kept with each: its metadata, events and checksum, and a controller's
+input and a head's training data where the recording has them. It cannot be undone, and you will be asked to
 confirm. Use it for runs that were spoiled, so they cannot later be mistaken for
 valid data.</p>
+
+<h2>Updating the Command Center</h2>
+<p>When a newer Command Center is available, a notice says so, with
+<b>Update now</b> and <b>Later</b>. The Command Center looks when it starts,
+and again when you open its page after six hours or more. <b>Later</b>, or
+the notice's close mark, puts the notice away until the Command Center is
+next started.</p>
+<p><b>Update now</b> is refused while a recording runs or a device takes an
+update, and the notice says so. Otherwise the Command Center lets your
+devices go, updates itself and starts again, and the page comes back by
+itself and says the version it runs now. Connect your devices again when it
+is back. The new version has to start and answer within 30 seconds. When
+the update fails, or the new version does not start, the page says why, and
+the Command Center that ran before runs as before, with the library it ran
+on. Started from a terminal while an update runs, the Command Center says
+<i>The Command Center is being updated. It starts by itself when the update
+is done.</i> and starts nothing more. Started from the icon then, it waits
+for the updated Command Center, up to five minutes, and opens its window
+onto it.</p>
+<p>The update comes from where the Command Center was installed from: its
+files from its public repository on GitHub, and its library from PyPI. Your
+recordings, your exports and your own files in its folder are never touched.
+A clone of the repository in which you changed the Command Center's files,
+or one that is not on its main branch, is not updated, and the page says it
+has changes of its own. In a copy downloaded without git, every file of the
+new version replaces the one of the same name, so a file of the Command
+Center's own that you changed there is replaced.</p>
+
+<h2>Reporting an issue or requesting a feature</h2>
+<p><b>Report an issue or request a feature</b>, in the footer, opens a card
+that asks what went wrong, or what should be added, in up to 300
+characters. Two boxes, both ticked, include your operating
+system and browser, and, while a device is shown, your device's firmware and
+model, with its product name and hardware version. Untick either to leave it
+out. Nothing is sent until you press <b>Send</b>, and the report then goes to
+IntoMind. Every error notice has <b>Report this as an issue</b>, which reports
+the error in its own words, in place of yours, from inside the notice.</p>
+<p>Once a report is sent, you may share your email and your name, so IntoMind
+can follow up with you, and say whether you want updates on IntoMind products,
+or press <b>No thanks</b>. When a report or a note cannot be sent, the page
+says so and keeps what you typed, so you can press <b>Send</b> again.</p>
+<p>Reports are the one thing the page sends anywhere but its own address and
+download.intomind.com. They go to feedback.intomind.com, and only when you
+press <b>Send</b>.</p>
 
 </main>
 <footer>Built by <a href="https://intomind.com">IntoMind</a> &copy; 2026</footer>

@@ -1,0 +1,33 @@
+{
+  "params": [
+    {"name": "side", "type": "select", "default": "left", "choices": ["left", "right"]},
+    {"name": "order", "type": "select", "default": 1, "choices": [1, 2, "all"]},
+    {"name": "depth", "type": "select", "default": "1", "choices": ["1", "2", "10"]}
+  ],
+  "runs": [
+    {"params": {}, "gives": {"side": "left", "order": 1}},
+    {"params": {"side": "right"}, "gives": {"side": "right", "order": 1}},
+    {"params": {"order": "all"}, "gives": {"side": "left", "order": "all"}},
+    {"params": {"side": "left", "order": 2}, "gives": {"side": "left", "order": 2}},
+    {"params": {"order": true}, "gives": {"side": "left", "order": true}},
+    {"params": {"depth": "2"}, "gives": {"depth": "2"}}
+  ],
+  "form": [
+    {"shows": {}, "sends": {"side": "left", "order": 1, "depth": "1"}},
+    {"shows": {"side": "right", "order": "all", "depth": "2"}, "sends": {"side": "right", "order": "all", "depth": "2"}},
+    {"shows": {"order": "2", "depth": "10"}, "sends": {"side": "left", "order": 2, "depth": "10"}}
+  ],
+  "refused": [
+    {"params": {"side": "up"}, "words": "side is \"left\" or \"right\", not \"up\""},
+    {"params": {"side": "Left"}, "words": "side is \"left\" or \"right\", not \"Left\""},
+    {"params": {"side": 1}, "words": "side is \"left\" or \"right\", not 1"},
+    {"params": {"side": true}, "words": "side is \"left\" or \"right\", not true"},
+    {"params": {"side": null}, "words": "side is \"left\" or \"right\", and none was given"},
+    {"params": {"side": ["left"]}, "words": "side is \"left\" or \"right\", not a list"},
+    {"params": {"order": 3}, "words": "order is 1, 2 or \"all\", not 3"},
+    {"params": {"order": "2"}, "words": "order is 1, 2 or \"all\", not \"2\""},
+    {"params": {"order": false}, "words": "order is 1, 2 or \"all\", not false"},
+    {"params": {"depth": 2}, "words": "depth is \"1\", \"2\" or \"10\", not 2"},
+    {"params": {"side": "up", "order": "none"}, "words": "side is \"left\" or \"right\", not \"up\"; order is 1, 2 or \"all\", not \"none\""}
+  ]
+}

@@ -9,9 +9,19 @@ fell. Both are printed.
 import pathlib as _pl, sys as _sys
 _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent.parent))
 import context; context.bind()   # where this installation's captures are
-import sys, argparse, pathlib
+import re, sys, argparse, pathlib
 
 from intomind import analysis as A
+
+
+def num(v, spec: str) -> str:
+    """`v` written by the format `spec`, or a dash as wide where the
+    analysis gave None, as it does for a number it could not compute."""
+    if v is None:
+        width = re.match(r"[+ -]?(\d*)", spec).group(1)
+        return "—".rjust(int(width or 0))
+    return format(v, spec)
+
 
 ap = argparse.ArgumentParser()
 ap.add_argument("label")
@@ -41,17 +51,17 @@ for i, c in enumerate(r["channels"]):
         if "closed" not in s:
             print(f"    {tag}: {s.get('note', 'no data')}")
             continue
-        star = " *" if s["p"] < mc["bonferroni_alpha"] else ""
-        print(f"    {tag:<9} closed={s['closed']:8.3f} open={s['open']:8.3f} "
-              f"ratio={s['ratio']:.3f}  wins {s['wins']}/{s['n_blocks']}  "
-              f"p={s['p']:.4f} (floor {s['p_floor']:.4f})  dz={s['cohens_dz']:+.2f}{star}")
+        star = " *" if s["p"] is not None and s["p"] < mc["bonferroni_alpha"] else ""
+        print(f"    {tag:<9} closed={num(s['closed'], '8.3f')} open={num(s['open'], '8.3f')} "
+              f"ratio={num(s['ratio'], '.3f')}  wins {s['wins']}/{s['n_blocks']}  "
+              f"p={num(s['p'], '.4f')} (floor {num(s['p_floor'], '.4f')})  dz={num(s['cohens_dz'], '+.2f')}{star}")
     if c.get("denominator_artifact"):
         print(f"    !! {c['interpretation']}")
-    elif c.get("reference_band_ratio"):
-        print(f"    reference band ratio {c['reference_band_ratio']:.3f}")
+    elif "reference_band_ratio" in c:
+        print(f"    reference band ratio {num(c['reference_band_ratio'], '.3f')}")
     if "pooled_epochs" in c:
         pe = c["pooled_epochs"]
-        print(f"    pooled    p={pe['p']:.4f}   !! {pe['warning']}")
+        print(f"    pooled    p={num(pe['p'], '.4f')}   !! {pe['warning']}")
     sl, pk = c.get("slope_2_40"), c.get("alpha_peak_ratio")
     if sl is not None:
         print(f"    1/f slope {sl:+.2f}"

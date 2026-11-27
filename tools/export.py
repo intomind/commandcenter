@@ -69,7 +69,7 @@ for label in labels:
             if s.get("tail_filled") else "")
     head = (f", {s['samples_before_restart']} samples from before the recording "
             f"started left out" if s.get("samples_before_restart") else "")
-    # Nonzero only with a library older than 1.4.1, which cut the last partial block.
+    # Always 0 from library 1.4.1 on, which completes the last block with placeholders.
     drop = (f", {s['samples_dropped']} recorded samples left out of the file"
             if s.get("samples_dropped") else "")
     contact = {"checked": "electrode contact checked",

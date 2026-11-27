@@ -43,13 +43,12 @@ cp "$HERE/assets/command-center.svg" "$ICONS/$ID.svg"
 # shell shows a second, generic icon while the app is open instead of lighting
 # up this one. hub.sh passes --class=command-center to the browser to make it so.
 #
-# UNVERIFIED ON WAYLAND. Under X11 that flag sets WM_CLASS and this matches. A
-# GNOME Wayland session matches on the surface's app_id instead, and it was not
-# possible to read one back here: GNOME 46 refuses both Shell.Introspect and
-# Shell.Screenshot to an unprivileged caller, and a native Wayland window is
-# invisible to xprop. If a second icon appears in the dock while the window is
-# open, the value to try instead is `chrome-127.0.0.1__8080-Default`, which is
-# the identity Chrome derives from the URL for an --app window.
+# NOT VERIFIED ON WAYLAND. Under X11 that flag sets WM_CLASS and this matches. A
+# GNOME Wayland session matches on the surface's app_id instead, and a native
+# Wayland window is invisible to xprop. If a second icon appears in the dock
+# while the window is open, the value to try instead is
+# `chrome-127.0.0.1__8080-Default`, which is the identity Chrome derives from
+# the URL for an --app window.
 cat >"$APPS/$ID.desktop" <<EOF
 [Desktop Entry]
 Type=Application

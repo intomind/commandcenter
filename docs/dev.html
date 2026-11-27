@@ -1,4 +1,5 @@
 <!doctype html><meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
 <title>Developer guide - Neuroscientific Command Center</title>
 <link rel=stylesheet href="/docs/_style.css">
 <header>
@@ -24,24 +25,29 @@ analyses.</p>
   <tr><th>Layer</th><th>Responsibility</th></tr>
   <tr><td>Device client</td><td>One connection: control, sample stream, clock
     mapping. Knows nothing about experiments.</td></tr>
-  <tr><td>Hub</td><td>Holds the single connection, runs experiments, serves the
-    page and the HTTP API.</td></tr>
+  <tr><td>Program</td><td>Holds every device it connects in one session, runs
+    experiments on any of them through the library's <code>Session.run</code>,
+    and serves the page and the HTTP API.</td></tr>
   <tr><td>Page</td><td>Renders controls from what the device reports it can do,
     rather than from assumptions about a particular device.</td></tr>
-  <tr><td>Registries</td><td>Experiments and analyses are entries in a registry.
-    Adding one is data plus a function, not an edit to the app.</td></tr>
+  <tr><td>Registries</td><td>Experiments and analyses are entries in the
+    library's registries. Your own go in a file of yours, which the program
+    loads at start with <code>--load</code>, so the program itself is not
+    edited for them.</td></tr>
 </table>
 
 <h2>Three rules that are not negotiable</h2>
 <h3>An experiment never sets instrument settings</h3>
 <p>The settings a device offers describe the instrument and are chosen by the
-operator. A protocol that quietly changed them would produce a recording whose
-settings nobody chose. If your protocol needs a particular setting, document
-that for the operator. Do not impose it.</p>
+operator. An experiment that quietly changed them would produce a recording
+whose settings nobody chose. If your experiment needs a particular setting,
+document that for the operator. Do not impose it.</p>
 
 <h3>Recordings are immutable</h3>
-<p>A capture is written read-only with a checksum. Analyses never modify it, and
-filters applied during analysis affect only that analysis. The only operation
+<p>A recording that ends as it should is saved with a checksum and made
+read-only. A recording whose link dropped is saved without a checksum and is
+not made read-only, and its manifest marks it aborted. Analyses never modify a
+recording, and filters applied during analysis affect only that analysis. The only operation
 that removes a recording is an explicit delete.</p>
 
 <h3>The device answers for itself</h3>
@@ -56,31 +62,101 @@ layer up.</p>
 <h2>Adding an experiment</h2>
 <p>An experiment is an async function registered with a decorator. It declares
 its parameters, and optionally a pre-registered analysis plan.</p>
-<pre><code>@experiment("my_protocol",
+<pre><code>import random
+
+from intomind.experiments import TONE_PARAMS, _cued_trials, _lbl, experiment
+
+
+@experiment("my_protocol",
             "One line describing what it measures.",
             [dict(name="trials", type="number", default=20),
              dict(name="hold_s", type="number", default=2.0),
              dict(name="note",   type="text",   default="")] + TONE_PARAMS,
             prereg=dict(name="my_protocol", window_s=1.0, min_ratio=5.0))
-async def my_protocol(dev, rec, sh, emit, p, ctx):
-    conds = ["go"] * int(p["trials"])
+async def my_protocol(dev, rec, emit, p, ctx):
+    conds = ["go", "sham"] * (int(p["trials"]) // 2)
+    random.Random(1234).shuffle(conds)      # a fixed seed, so the order can be told again
     return await _cued_trials(
-        dev, rec, sh, emit, p, ctx, label=_lbl(ctx, "my"), conds=conds,
-        texts={"go": "Do the thing"}, rest_text="Rest",
+        dev, rec, emit, p, ctx, label=_lbl(ctx, "my"), conds=conds,
+        texts={"go": "Do the thing", "sham": "Stay still"}, rest_text="Rest",
         hold_s=float(p["hold_s"]), rest_s=3.0,
         intro="My protocol. Do the thing when told, rest when told.",
         extra=dict(experiment="my_protocol"))</code></pre>
 
+<h3>What it is handed</h3>
+<p>The library calls the function with five arguments, the same on one device
+as on several, and it gives back the names of the recordings it saved.</p>
+<table>
+  <tr><th>Argument</th><th>What it is</th></tr>
+  <tr><td><code>dev</code></td><td>On a run of one device, the device itself.
+    On a run of several, a new list of the devices, in the order the run named
+    them.</td></tr>
+  <tr><td><code>rec</code></td><td>The run's recorder. It keeps one recording
+    for each device a step hands it, and saves each as its own.</td></tr>
+  <tr><td><code>emit</code></td><td>Hears what the experiment says. Every
+    message reaches the page with the run's id and the devices it
+    concerns.</td></tr>
+  <tr><td><code>p</code></td><td>The parameters, as the page filled them from
+    the ones declared.</td></tr>
+  <tr><td><code>ctx</code></td><td>The run's context. <code>ctx.stop</code> is
+    set when Stop is pressed, <code>ctx.cue</code> and <code>ctx.marker</code>
+    stamp events, and <code>ctx.cfg</code> is what the first device was set
+    to.</td></tr>
+</table>
+<p>Each device's setup reaches its own recording without the experiment's
+help: what the device was set to when the run began, who wears it and where it
+sits, as the run's request said.</p>
+
+<h3>Groups of devices</h3>
+<p>Every experiment of the library's takes one device or a list of them, so an
+experiment of yours can hand any group of its devices to any of them, in turn
+or at the same time. Each device handed to a step is saved as its own
+recording, with the events of the steps that recorded it and every marker a
+person pressed. A device that is not handed to a step rests: it keeps
+streaming for its live view, nothing is sent to it, and nothing records
+it.</p>
+<pre><code>import asyncio
+
+from intomind.experiments import TONE_PARAMS, baseline, berger, experiment
+
+
+@experiment("in_turn", "The first two record while the others rest, then they swap.",
+            [dict(name="seconds", type="number", default=60),
+             dict(name="note", type="text", default="")] + TONE_PARAMS)
+async def in_turn(dev, rec, emit, p, ctx):
+    first = await baseline(dev[:2], rec, emit, p, ctx)
+    second = await baseline(dev[2:], rec, emit, p, ctx)
+    return first + second
+
+
+@experiment("at_once", "The first two do berger while the others rest their eyes.",
+            [dict(name="block", type="number", default=20),
+             dict(name="reps", type="number", default=8),
+             dict(name="settle", type="number", default=3),
+             dict(name="seconds", type="number", default=600),
+             dict(name="note", type="text", default="")] + TONE_PARAMS)
+async def at_once(dev, rec, emit, p, ctx):
+    async with asyncio.TaskGroup() as group:
+        a = group.create_task(berger(dev[:2], rec, emit, p, ctx))
+        b = group.create_task(baseline(dev[2:], rec, emit, p, ctx))
+    return a.result() + b.result()</code></pre>
+<p>One Stop ends every step of a run. In a task group a step that fails ends
+the others, and each stops what it started. An experiment meant for one device
+or several checks which it was handed, since only a run of several hands it a
+list.</p>
+
 <h3>Cued trials</h3>
-<p>Use <code>_cued_trials</code> for anything event-locked. It shuffles the trial
-order with a fixed seed and writes that order into the recording, because a
-subject who can predict the next cue is a different subject.</p>
+<p>Use <code>_cued_trials</code> for anything event-locked. It plays the trials
+in the order it is given and writes that order into the recording. Shuffle the
+order yourself first, with a fixed seed, as the example does, because a
+subject who can predict the next cue is a different subject, and a fixed seed
+lets the order be told again.</p>
 
 <div class="note warn">
   <p><b>Every cue that starts a state needs a cue that ends it.</b> Pass
-  <code>rest_text</code>. A protocol that says "clench" and then goes silent
+  <code>rest_text</code>. An experiment that says "clench" and then goes silent
   reads as "keep clenching", and the contrast the analysis depends on
-  disappears. This has actually happened here.</p>
+  disappears.</p>
 </div>
 
 <h3>Sham trials</h3>
@@ -92,24 +168,45 @@ think it is.</p>
 <h3>What gets written</h3>
 <p>Raw samples first, then the manifest, then the checksums. Checksums are
 written last, so a run that dies mid-save leaves no checksum and can never be
-mistaken for a complete recording.</p>
+mistaken for a complete recording. Every recording a run makes says which run
+it was, under <code>run</code>, and names the recordings its step saved with it,
+under <code>together</code>.</p>
 
 <h2>Adding an analysis</h2>
 <p>An analysis is a function of a recording label plus keyword parameters,
 returning a dictionary. It is registered by name with its parameter
-declarations.</p>
-<pre><code>def my_analysis(label: str, window_s=1.0, min_ratio=5.0) -> dict:
+declarations. The program runs it on each selected recording separately.</p>
+<pre><code>from intomind.analysis import ANALYSES, ANALYSIS_VERSION, _n, events, load
+
+
+def my_analysis(label: str, window_s=1.0, min_ratio=5.0) -> dict:
     cap = load(label)                 # refuses silently-corrupted bytes
     ev  = events(label)               # cue timestamps, if the run had any
     ...
     return dict(label=label, analysis="my_analysis",
                 analysis_version=ANALYSIS_VERSION,
+                params=dict(window_s=window_s, min_ratio=min_ratio),
                 channels=[...], criteria={...}, verdict="PASS")
 
 ANALYSES["my_analysis"] = dict(
     fn=my_analysis, needs_events=True,
     doc="One line describing what it decides.",
     params=[_n("window_s", 1.0), _n("min_ratio", 5.0)])</code></pre>
+
+<h3>Several recordings at once</h3>
+<p>An analysis registered with <code>several=True</code> takes a list of labels
+in place of one, and the program runs it once, on all the selected recordings
+together. Use it for whatever compares recordings, such as the devices of one
+run.</p>
+<pre><code>def my_comparison(labels: list, band_lo=8.0, band_hi=13.0) -> dict:
+    caps = [load(label) for label in labels]
+    ...
+    return dict(labels=labels, analysis="my_comparison", rows=[...])
+
+ANALYSES["my_comparison"] = dict(
+    fn=my_comparison, needs_events=False, several=True,
+    doc="One line describing what it compares.",
+    params=[_n("band_lo", 8.0), _n("band_hi", 13.0)])</code></pre>
 
 <h3>Pre-register the criteria</h3>
 <p>Fix your thresholds before you see the data and return them in
@@ -121,10 +218,100 @@ a threshold after looking makes the result exploratory, and it should say so.</p
 Pooling treats correlated samples as independent and inflates significance.</p>
 
 <h3>Give it a renderer</h3>
-<p>Add a branch to the page's result renderer so your analysis produces a
-readable table rather than raw JSON. Analyses are also mapped to the experiment
-that produces them, so selecting such a recording picks your analysis
-automatically.</p>
+<p>The page shows a result it has no renderer for as its JSON. A branch in the
+page's result renderer makes your analysis a readable table instead, and it is
+an edit to the page. The page also maps five of the library's experiments to
+an analysis, so selecting a recording of one picks it: saccade to saccade,
+blink to blink, jaw_clench to jaw, berger to berger, and contact_check to
+contact. For a recording of any other experiment, an analysis is picked from
+the list.</p>
+
+<h2>Loading your own</h2>
+<p>Put your experiments and analyses in a Python file of your own, or in a
+folder of them, and start the program with it. The option may be given as many
+times as you like.</p>
+<pre><code>python3 hub.py --load my_experiments.py --load more_of_mine/</code></pre>
+<p>Each file runs once at start, after the library's registries exist, so what
+it registers appears in the page beside the library's own, and nothing in the
+program is edited. A folder loads every Python file directly in it, in name
+order, and a file can import the files beside it. A file that fails to load is
+reported with its error and its line, leaves nothing registered, and the
+program starts anyway. <code>GET /api/status</code> lists what loaded under
+<code>loaded</code>, with the experiments and analyses each file registered,
+and what failed under <code>load_errors</code>, with why. Only the command line
+loads code. No route loads or runs anything sent to the program, and the
+program answers only the machine it runs on.</p>
+<p>Opened on its own, with no program behind it, the page loads a JavaScript
+file of yours instead, chosen in its Experiment panel. The file is a module
+that imports the package by its name, <code>@intomind/sdk</code>, which the
+page resolves to the copy it carries, and registers with the same two
+registries. It runs through the package as a Python file runs through the
+library: an experiment is handed the connection on a run of one device and an
+array of them on a run of several, and hands them on to the package's own
+experiments, and an analysis registered with <code>several</code> is handed
+every selected recording's label and run once.</p>
+<pre><code>import { experiments, analysis } from "@intomind/sdk";
+
+const baseline = experiments.REGISTRY.get("baseline").fn;
+
+experiments.experiment("my_rest", "A minute of rest.", [{ name: "seconds", type: "number", default: 60 }],
+  (dev, emit, p, ctx) =&gt; baseline(dev, emit, { ...p, note: "", tone_start: "none", tone_end: "none" }, ctx));
+
+analysis.ANALYSES.set("cue_count", {
+  fn: (recordings, labels) =&gt; ({ cues: labels.map((l) =&gt; analysis.events(recordings, l).length) }),
+  needsEvents: true, doc: "How many cues each recording holds.", params: [], several: true,
+});</code></pre>
+<p>A file of yours builds a cued experiment of its own as the Python example
+under Adding an experiment does: from the package's
+<code>experiments.cuedTrials</code>, the step its
+blink and jaw clench experiments use, with <code>experiments.label</code>
+naming the recording as the package's experiments name theirs. The trials
+run in the order given, which the recording keeps as <code>order</code>, so
+shuffle them first with a fixed seed. JavaScript has no shuffle with a seed of
+its own, so the file brings one.</p>
+<pre><code>import { capture, experiments } from "@intomind/sdk";
+
+// A shuffle of your own, with a fixed seed, so the order can be told again.
+function shuffle(items, seed) {
+  for (let i = items.length - 1; i &gt; 0; i--) {
+    seed = (Math.imul(seed, 1103515245) + 12345) &gt;&gt;&gt; 0;
+    const j = Math.floor((seed / 2 ** 32) * (i + 1));
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+}
+
+experiments.experiment(
+  "my_protocol",
+  "One line describing what it measures.",
+  [
+    { name: "trials", type: "number", default: 20 },
+    { name: "hold_s", type: "number", default: 2.0 },
+    { name: "note", type: "text", default: "" },
+    ...experiments.TONE_PARAMS,
+  ],
+  async (dev, emit, p, ctx) =&gt; {
+    const conds = Array.from({ length: Math.floor(Number(p.trials) / 2) }, () =&gt; ["go", "sham"]).flat();
+    shuffle(conds, 1234);
+    return experiments.cuedTrials(dev, emit, p, ctx, {
+      label: experiments.label(ctx, "my"),
+      conds,
+      texts: { go: "Do the thing", sham: "Stay still" },
+      restText: "Rest",
+      holdS: Number(p.hold_s),
+      restS: 3.0,
+      intro: "My protocol. Do the thing when told, rest when told.",
+      extra: capture.fromPlain({ experiment: "my_protocol" }),
+    });
+  },
+  { prereg: { name: "my_protocol", window_s: 1.0, min_ratio: 5.0 } },
+);</code></pre>
+<p>What the file registered is in the lists at once, and the status says so
+under <code>loaded</code> and <code>load_errors</code>, as the program's does.
+A file that fails is reported with its error and its line and leaves nothing
+registered. The page loads nothing from anywhere but the file chosen: its
+policy allows a module made of that file's own bytes and no script
+elsewhere, and no connection elsewhere but the update site and, when a person
+sends a report of an issue, IntoMind's address for reports.</p>
 
 <h2>Results are cached</h2>
 <p>An analysis is pure and a recording is immutable, so a result computed once
@@ -134,33 +321,61 @@ Nothing you write needs to be fast to be usable, but it must be
 caching will make it look intermittent.</p>
 
 <h2>The HTTP API</h2>
-<p>The page talks to the hub over these. They are stable enough to script
-against.</p>
+<p>The page talks to the program over these. They are stable enough to script
+against. Every field that names a device or a run may be left out while there
+is only one, so a request that names neither works while one device is
+connected and one run goes. A refusal answers with its status and a sentence
+a person can read: the library's own words, without the name of the exception
+that carried them, with every name taken from code said in words, a setting
+of an experiment or of an analysis among them, with every value it quotes
+written one way, text in double quotes as JSON writes it, a list in brackets,
+true and false, and none where there is nothing, with a device's reason for
+refusing an update's file or a head, or a step of sending one, said in a plain
+sentence.</p>
 <table>
   <tr><th>Endpoint</th><th>Purpose</th></tr>
-  <tr><td><code>GET /api/experiments</code></td><td>Registered protocols and their parameters</td></tr>
-  <tr><td><code>GET /api/analyses</code></td><td>Registered analyses and their parameters</td></tr>
+  <tr><td><code>GET /api/experiments</code></td><td>Registered experiments and their parameters, the library's and any loaded</td></tr>
+  <tr><td><code>GET /api/analyses</code></td><td>Registered analyses and their parameters, each with <code>several</code>, true for one that takes the selected recordings together</td></tr>
   <tr><td><code>GET /api/captures</code></td><td>Recordings with their metadata and integrity</td></tr>
-  <tr><td><code>GET /api/status</code></td><td>Connection state and the instrument's actual configuration</td></tr>
-  <tr><td><code>POST /api/run</code></td><td>Start a protocol</td></tr>
-  <tr><td><code>POST /api/stop</code></td><td>Stop the running protocol</td></tr>
+  <tr><td><code>GET /api/status</code></td><td>Every device connected and its actual configuration, every run going, and what was loaded</td></tr>
+  <tr><td><code>GET /api/positions</code></td><td>Where a device can sit: every position of the 10-10 system in head order, then other, and every region that can be named under one</td></tr>
+  <tr><td><code>GET /api/regions/{position}</code></td><td>What is under one position, as measured, from the library</td></tr>
+  <tr><td><code>POST /api/run</code></td><td>Start an experiment on the devices named, or on every device connected, each with its own setup. Answers the run's id</td></tr>
+  <tr><td><code>POST /api/stop</code></td><td>Stop a run, the one named in <code>run</code> or the one going</td></tr>
   <tr><td><code>POST /api/analyze</code></td><td>Run an analysis over selected recordings</td></tr>
-  <tr><td><code>POST /api/config</code></td><td>Change a setting the device declared</td></tr>
-  <tr><td><code>POST /api/live</code></td><td>Start or stop the live stream</td></tr>
+  <tr><td><code>POST /api/config</code></td><td>Change a setting a device declared</td></tr>
+  <tr><td><code>POST /api/live</code></td><td>Start or stop a device's stream for the live view</td></tr>
   <tr><td><code>POST /api/scan</code></td><td>Listen for devices. Each reaches the page as it answers, and nothing is connected</td></tr>
-  <tr><td><code>POST /api/connect</code></td><td>Connect the one device picked from the scan, by its address</td></tr>
-  <tr><td><code>POST /api/disconnect</code></td><td>Release the device</td></tr>
-  <tr><td><code>POST /api/contact_check</code></td><td>Check electrode contact once</td></tr>
-  <tr><td><code>POST /api/marker</code></td><td>Timestamp an event in the running recording</td></tr>
+  <tr><td><code>POST /api/connect</code></td><td>Connect one device picked from the scan, by its <code>address</code>, beside any already connected</td></tr>
+  <tr><td><code>POST /api/disconnect</code></td><td>Let one device go, while the others carry on</td></tr>
+  <tr><td><code>POST /api/contact_check</code></td><td>Check a device's electrode contact once</td></tr>
+  <tr><td><code>POST /api/marker</code></td><td>Timestamp an event in a run, the one named in <code>run</code> or the one going</td></tr>
   <tr><td><code>POST /api/tone</code></td><td>Play a cue, to preview it</td></tr>
-  <tr><td><code>GET /api/model</code></td><td>The device's model and its head slots</td></tr>
+  <tr><td><code>GET /api/model</code></td><td>A device's model and its head slots</td></tr>
   <tr><td><code>POST /api/head</code></td><td>Select a head slot</td></tr>
-  <tr><td><code>POST /api/predictions</code></td><td>Turn the model's output on or off</td></tr>
-  <tr><td><code>POST /api/identify</code></td><td>Blink the device's light for a few seconds, to tell it from others</td></tr>
+  <tr><td><code>POST /api/heads/train</code></td><td>Train a head from a labeled embeddings file, as head_training saves one, and score it on windows it never trained on</td></tr>
+  <tr><td><code>POST /api/heads/upload</code></td><td>Put a head, as hex, in one of your slots, and select it if asked</td></tr>
+  <tr><td><code>POST /api/heads/remove</code></td><td>Erase the head in one of your slots</td></tr>
+  <tr><td><code>POST /api/heads/fetch</code></td><td>Fetch a head the update site offers for the model a device runs, by its <code>name</code>, and answer its bytes as hex, to put in a slot through heads/upload</td></tr>
+  <tr><td><code>GET /api/training/{label}</code></td><td>A recording's training data, as head training saved it, to keep or train from again</td></tr>
+  <tr><td><code>POST /api/predictions</code></td><td>Turn a device's model output on or off</td></tr>
+  <tr><td><code>POST /api/identify</code></td><td>Blink a device's light for a few seconds, to tell it from others</td></tr>
   <tr><td><code>GET /api/registers</code></td><td>The converter's registers, raw and in words, for debugging</td></tr>
-  <tr><td><code>POST /api/embeddings</code></td><td>Collect whole windows of the model's embeddings from the live stream into a file</td></tr>
+  <tr><td><code>POST /api/embeddings</code></td><td>Collect whole windows of the model's embeddings from the device's stream into a file, while the device streams</td></tr>
+  <tr><td><code>GET /api/battery</code></td><td>What a device's battery is doing, on a device that measures it</td></tr>
+  <tr><td><code>GET /api/boot_info</code></td><td>Which firmware slot a device started from, why, whether the image there has confirmed itself, and how many times it has started</td></tr>
+  <tr><td><code>POST /api/clear_bonds</code></td><td>Have a device forget every computer paired with it but this one</td></tr>
+  <tr><td><code>GET /api/prediction_input</code></td><td>What a device's model reads, and the sources a host may point it at</td></tr>
+  <tr><td><code>POST /api/prediction_input</code></td><td>Point a device's model at the stream, the natural signal, or a chain of its own</td></tr>
+  <tr><td><code>GET /api/bias_diagnostic</code></td><td>The bias output a device measured, on a device that drives a bias electrode</td></tr>
+  <tr><td><code>GET /api/pipeline_catalog</code></td><td>The stage kinds a device runs, from its own catalog</td></tr>
+  <tr><td><code>POST /api/update/start</code></td><td>One press: the firmware's whole update, both of the device's copies, or the model's, run to its end</td></tr>
+  <tr><td><code>POST /api/update/check</code></td><td>Read again what the update site offers</td></tr>
+  <tr><td><code>POST /api/program/update</code></td><td>Update now: install the newer Command Center offered. Refused while a run records or a device takes an update. Otherwise the program hands over to <code>update.py</code> and ends</td></tr>
+  <tr><td><code>POST /api/program/later</code></td><td>Later: put the offer of a newer Command Center away until the program is next started</td></tr>
   <tr><td><code>GET /api/formats</code></td><td>The formats the library writes</td></tr>
-  <tr><td><code>POST /api/export</code></td><td>Write a capture out, and report what it cost</td></tr>
+  <tr><td><code>POST /api/export</code></td><td>Write the recordings named out in a format, and report what each file cost</td></tr>
+  <tr><td><code>GET /api/download/{fmt}/{label}</code></td><td>Send a file the export wrote to the browser, by its format and its recording's label</td></tr>
   <tr><td><code>POST /api/delete</code></td><td>Delete recordings permanently</td></tr>
   <tr><td><code>GET /ws</code></td><td>Live status, samples, predictions, cues and progress</td></tr>
 </table>
@@ -169,10 +384,475 @@ headers are checked on every request, including the WebSocket handshake, because
 a page anywhere on the internet can otherwise make a browser reach a server on
 localhost.</p>
 
+<h3>Naming a device</h3>
+<p>Every route about one device takes <code>device</code>, the id the device
+reports, in the JSON body of a POST and in the query of a GET, as in
+<code>/api/model?device=0011223344556677</code>. Those routes are config,
+live, contact_check, identify, embeddings, head, heads/upload, heads/remove,
+heads/fetch, predictions, disconnect, model, registers, battery, boot_info, clear_bonds,
+prediction_input, bias_diagnostic, pipeline_catalog and update/start. In
+config, <code>device</code> sits
+beside the settings and is not one of them. With one device connected it may be
+left out. With several connected and none named, the route answers 400 and says
+which are connected. A device named that is not connected is answered with
+409, and so is one whose link is down, saying the link to the device is
+down.</p>
+
+<h3>Runs</h3>
+<p><code>POST /api/run</code> takes <code>name</code>, <code>params</code>,
+<code>tier</code> and <code>placement</code>, and two fields that may be left
+out. <code>devices</code> lists the ids of the devices to record from,
+in order, and every device connected is used when it is left out.
+<code>setup</code> maps a device's id to that device's own setup:
+<code>subject_id</code>, who wears it, and <code>placement</code>, where it sits,
+in the form <code>placement</code> takes for a device with a wiring preset. A
+device with no placement of its own takes the run's. Each device's settings
+are read back from it, as for one device, and passed to
+<code>Session.run</code> with its setup, so each lands in that device's own
+recording. The answer carries <code>ok</code>, the run's id in
+<code>run</code>, its <code>devices</code>, the first device's settings in
+<code>cfg</code>, and every device's in <code>cfgs</code>, by id.</p>
+<p>Several runs may go at once on different devices. <code>POST /api/stop</code>
+and <code>POST /api/marker</code> take <code>run</code>, the run's id, which may
+be left out while one run goes. With several going and none named they answer
+400 and list the runs. Stop answers <code>ok</code> false, with a
+<code>reason</code>, when the run named is not going or nothing is. A marker is
+stamped outside any step, so it lands in every recording of its run.</p>
+<p>A device is refused for a run in two cases, each with 409. One another run
+is recording now is refused in the library's own words after the name of the
+run that has it, because a second recording would restart its count in the
+middle of the first. One taking an update is refused with its name and that
+it is taking an update. A device that a run was handed but rests between
+the steps that record it may be given to another run, and the first run's next
+step to hand it is refused in turn while the second records it. While a run has
+a device, its settings, its head slots, its live view and its contact check are
+refused with the run's name, so nothing changes what its recordings say they
+were made with.</p>
+
+<h3>The status</h3>
+<p><code>GET /api/status</code>, and the status the WebSocket sends whenever
+something changes, describe at the top the first device connected, with that device's name in <code>device</code>. At the top,
+<code>running</code> names the experiment of the run going, the first one's when
+several go. Beside them, <code>linked</code> lists every device connected, in
+the order connected. Each entry has the device's id in <code>device</code>, its
+<code>name</code>, the <code>address</code> it was connected by,
+<code>connected</code>, <code>state</code>, <code>live</code>,
+<code>link_action</code>, <code>fw</code> and <code>battery_percent</code>,
+the run it was handed in <code>run</code> with its experiment in
+<code>running</code>, and its own <code>actual</code>, <code>caps</code>, <code>contact_detection</code>,
+<code>prediction</code>, <code>embeddings</code>, <code>update</code>,
+<code>config_err</code>, <code>another_listener</code> and <code>why</code>.
+A device's <code>state</code> is disconnected, connecting, plugged in,
+streaming, updating, restarting or connected. Updating and restarting last
+from the press on an update to its end, restarting while the device restarts
+for it and is connected again. Plugged in is the stop a device makes when
+USB power appears, since it does not record on USB power, and it lasts until
+the cable is out, when its live view starts again by itself.
+<code>battery_percent</code> is the battery level, in percent, that the
+device's own status last reported, as the library holds it from its latest
+read of the status, or, with no program behind the page, from the latest
+status report the device sent, and null for a device that reports none or
+has not yet, and while its link is down. The program reads each device's
+status for it every minute, never while the device takes an update or
+records, and the page alone asks nothing for it.
+<code>caps</code> carries the device's profile in <code>controls</code> and,
+in <code>claims</code>, every capability the device claims by the protocol's
+name for it. A control the device claims and cannot use on its firmware has
+<code>supported</code> false and carries <code>why</code>, a sentence the page
+shows in the control's place: <code>leadoff</code> on an IntoMind One whose
+firmware is older than 1.4.6, which cannot check electrode contact. On such a
+device <code>POST /api/contact_check</code>, and <code>POST /api/config</code>
+turning <code>leadoff</code> on, answer 409 with that sentence, and nothing is
+sent to the device. In <code>operations</code> it lists the operations of the
+Device tab of BCI settings that no capability bit names and the device answers:
+<code>boot_info</code> and <code>clear_bonds</code> on every IntoMind device.
+<code>update</code> is null on a device that takes no update, and otherwise
+holds what <a href="#the-update">the update</a> describes. <code>why</code> says why a
+link is down, when there is something to say. <code>runs</code> lists every run going, each with
+its id in <code>run</code>, its experiment in <code>name</code>, its
+<code>devices</code> and its <code>params</code>. <code>loaded</code> and
+<code>load_errors</code> say what <code>--load</code> loaded, or, with no
+program behind the page, what the file a person chose registered.
+<code>program</code> is <a href="#own-update">the Command
+Center's own update</a>: this program's <code>version</code>, the newer one
+offered in <code>offer</code>, null while none is or once Later put it away,
+the one being installed in <code>updating</code>, from a press on Update now
+until the program ends, and in <code>result</code> what the update before this
+start did, <code>{"result": "done"}</code>, or <code>{"result": "failed",
+"reason": "library"}</code> with one of <code>fetch</code>,
+<code>library</code>, <code>files</code>, <code>changed</code> and
+<code>folder</code>. With no program behind the page there is no
+<code>program</code>.</p>
+
+<p><code>caps</code> carries
+<code>channel_names</code>, and <code>units</code>, the unit each channel's
+values are in: uV for microvolts.</p>
+
+<h3>Messages on the WebSocket</h3>
+<table>
+  <tr><th>Type</th><th>Fields</th></tr>
+  <tr><td><code>status</code></td><td>As above</td></tr>
+  <tr><td><code>devices</code></td><td><code>scanning</code>, the devices the scan heard, and <code>scan_errors</code></td></tr>
+  <tr><td><code>data</code></td><td><code>device</code>, the samples since the last message by channel, <code>dc</code>, <code>contact</code>, for each channel true where its electrode is attached, false where it is off, and null where detection is off or the device has not yet judged it, <code>gain</code>, <code>rate</code>, and <code>units</code>, each channel's unit</td></tr>
+  <tr><td><code>prediction</code></td><td><code>device</code>, and the model's output with the head and the flags it came with</td></tr>
+  <tr><td><code>started</code></td><td><code>run</code>, <code>devices</code>, <code>name</code>, <code>params</code>, <code>cfg</code> and <code>cfgs</code></td></tr>
+  <tr><td><code>done</code></td><td><code>run</code>, <code>devices</code>, <code>name</code>, and the name of every recording saved in <code>labels</code></td></tr>
+  <tr><td><code>saved</code>, <code>cue</code>, <code>progress</code>, <code>elapsed</code>, <code>markers</code></td><td><code>run</code>, and in <code>devices</code> the devices it concerns, as the library says: a step's devices for what a step says, one device for what is said of its recording</td></tr>
+  <tr><td><code>marker</code></td><td><code>run</code>, <code>devices</code>, the <code>event</code> stamped and the <code>count</code> of events</td></tr>
+  <tr><td><code>note</code>, <code>error</code></td><td><code>text</code>, with <code>run</code> and <code>devices</code> when a run says it, and <code>device</code> when it is about one device, such as a dropped link, or an update that stopped, in the stop's own sentence, once</td></tr>
+</table>
+
+<h3>Every operation the device declares</h3>
+<p>The page offers what a device declares and nothing else, whether the
+program serves it or it is opened on its own.
+A control in the device's profile is rendered from it. An operation the
+profile has no control for is offered by the capability bit behind it, from
+<code>claims</code>: the battery on a device that claims to measure it, and the
+update on a device that takes one. Boot information and forgetting other
+computers have no capability bit. The page offers each where
+<code>operations</code> lists it, which every IntoMind device does, and a
+route asked for either about a device that does not list it is refused with
+409 and words that say so. A device that does not claim what a
+route asks for is refused before anything is sent, with 409 and the
+library's words, as in <code>this device does not drive a bias electrode: it
+does not claim the bias electrode capability</code>.</p>
+<table>
+  <tr><th>Where</th><th>What</th></tr>
+  <tr><td>Connected device</td><td>The device's state, its battery, the firmware slot it started from and why, and Forget other computers</td></tr>
+  <tr><td>Configuration</td><td>Every setting the profile declares, the bias among them, which the device has no read of, so <code>actual.bias</code> is what this host set and null before</td></tr>
+  <tr><td>Model</td><td>The heads in your slots, predictions, the model's cadence, and what the model reads: <code>sources</code> in the answer of <code>GET /api/prediction_input</code> lists what a host may point it at, a chain of its own only on a device that runs chains</td></tr>
+  <tr><td>Update</td><td>The firmware, both of the device's copies, and the model on a device with room for one, each with one press</td></tr>
+  <tr><td>Diagnostics, in Advanced</td><td>The converter's registers, the bias output and the stage kinds, each on a device that claims it</td></tr>
+</table>
+<p>What is never offered here: sweeps of a converter's settings, writes to
+the converter, and the functions kept for developing a device.</p>
+<p><code>POST /api/prediction_input</code> takes <code>source</code>, one of
+the <code>sources</code> listed, and for a chain of the model's own,
+<code>chain</code>, in the form <code>POST /api/config</code> takes for
+<code>processing</code>. It answers what the device reads back.</p>
+
+<h3 id="the-update">The update</h3>
+<p>The update site is <code>UPDATE_SOURCE</code> in <code>hub.py</code>,
+<code>https://download.intomind.com</code>, and with no program behind the
+page, <code>UPDATE_SOURCE</code> in the page, the same address. At its root
+the site holds <code>devices.json</code>, every device it serves, each with
+the folder its files are in and the hardware versions that folder's firmware
+is built for:
+<code>{"devices": [{"name": "IntoMind One", "folder": "one", "hardware": ["1.1.7"]}]}</code>.
+A device is found by the hardware version the library gives for it, such as
+<code>1.1.7</code>, under the first entry whose <code>hardware</code> holds
+it. Its folder holds <code>latest.json</code>, the newest firmware for that
+device and the model it runs, by its name and its id:
+<code>{"firmware": "1.4.6", "model": {"name": "Mu 171K", "id": "e2f9b60f411f0e73"}}</code>.
+The firmware is in the folder of its version, <code>one/fw/1-4-6/app-a.imup</code>
+and <code>app-b.imup</code>, one for each of the device's copies, and the
+model in the folder of its name in lowercase with each space a hyphen,
+<code>model/mu-171k/weights.imup</code>. A model's id is the encoder id the
+device reports. The page shows a model by its name and never by its id.
+The heads IntoMind offers for a model are listed in its folder,
+<code>model/mu-171k/heads.json</code>, each by its name, what it gives and its
+file, which is under <code>model/mu-171k/head/</code>:
+<code>{"heads": [{"name": "age", "gives": "age, in years", "file": "age.imh"}]}</code>.
+A model with no heads has no such list.</p>
+<p>The program reads <code>devices.json</code> when a device that takes
+updates connects, then the <code>latest.json</code> of the folder it names
+for each device held, then the <code>heads.json</code> of the model each
+device runs where that is the model its folder offers, and all of it again on
+<code>POST /api/update/check</code>, which answers <code>devices</code> (the
+list, or null), <code>latest</code> (what each folder read offers, by folder)
+and <code>error</code> (what is said of the list, or else of the first folder
+that could not be read, or null). The program and the page alone read each
+file by one rule: a byte order mark at its start is ignored, and a file
+holding NaN or Infinity, which are not JSON, is not read. A
+<code>devices.json</code> is read when it is an object with a list
+<code>devices</code>, and an entry counts only with a text <code>name</code>,
+a <code>folder</code> of lowercase letters, digits and hyphens, and a list
+<code>hardware</code> of versions each of three numbers: an entry that does
+not count is passed over, and a list with none that counts is not read. A
+<code>latest.json</code> is not read whose firmware version is not text of
+three numbers in the digits 0 to 9, or whose model is not an object with a
+text <code>name</code> and a 16-digit hex <code>id</code>. An entry of a
+<code>heads.json</code> counts only with a text <code>name</code>, a text
+<code>gives</code>, and a <code>file</code> of letters, digits, hyphens and
+one dot, ending <code>.imh</code>. Every fetch gives up after 60 seconds.
+When the site answers with a status, cannot be reached or gives no answer in
+time, for the list or a folder, <code>error</code> is <code>Could not read
+what {site} offers: {reason}. Press Check again.</code> with that reason.
+When its file is not read, it is <code>Could not read what {site} offers.
+Press Check again.</code>, with no reason, since the cause is not known to
+the program. A <code>heads.json</code> that cannot be had offers no heads,
+and nothing is said.</p>
+<p>Each device's status carries <code>update</code>: <code>source</code>,
+<code>latest</code> (what the device's folder offers, or null),
+<code>latest_error</code> (what is said when it, or the list, could not be
+read, or null), <code>offered</code> (null until the list is read, false for
+a device the list has no entry for and for one that reports no hardware
+version, which reads <code>No update is offered for this device.</code> with
+Check again and no button that updates, and true otherwise),
+<code>product</code> (the name the list gives the device's hardware, such as
+IntoMind One, or null where the list has no entry for it),
+<code>installed</code> (the firmware the
+device runs, its model's id, and <code>model_runs</code>, whether that model
+works, null while the device has not answered the question: the model line
+is then null too, and Check again asks again), <code>firmware</code> (the firmware line: <code>available</code>,
+<code>unfinished</code>, <code>current</code>, <code>newer</code>, or
+<code>plain</code> until the site is read), <code>model</code> (the model line,
+on a device with room for a model once the site is read: <code>current</code>,
+<code>other</code> or <code>broken</code>, and null otherwise),
+<code>model_needs</code> (<code>1.4.7</code> where the model line is
+<code>other</code> or <code>broken</code> and the device runs older firmware,
+or firmware that cannot be read as three numbers, and null otherwise: the
+page then shows no model button, and shows <code>Update the firmware to 1.4.7
+or later first.</code> in its place only where the site offers the device a
+firmware of at least that version),
+<code>model_name</code>, <code>unfinished</code> (whether this host's note says
+the backup copy does not hold the firmware the device runs yet),
+<code>running</code>, <code>what</code> (<code>firmware</code> or
+<code>model</code>), <code>said</code> (the sentence to show: the step, or how
+the update ended), <code>percent</code>, <code>head_note</code> (whether a
+head other than the built-in was selected before a restart selected the
+built-in), and <code>heads</code> (the heads the site offers for the model
+the device runs, each with its <code>name</code>, <code>gives</code> and
+<code>file</code>, and none for a device that runs another model). A device
+has no working model when it claims none, when it refuses the question, or
+when its model reports any state but ready.</p>
+<p><code>POST /api/heads/fetch</code> takes <code>name</code>, one of the
+device's <code>heads</code>, and fetches that head's file from the site on the
+press. It answers its <code>name</code>, <code>gives</code>, <code>file</code>
+and <code>head</code>, the file's bytes as hex, and sends nothing to the
+device: the page puts it in a slot through <code>POST /api/heads/upload</code>,
+exactly as a head file a person chose, where the library checks that it fits
+the device's model. A head that cannot be fetched is refused with 409 and
+<code>Could not fetch head {name} from {site}: {reason}.</code> where the site
+answered with a status, could not be reached or gave no answer in time, and
+<code>Could not fetch head {name} from {site}.</code> otherwise, as for a
+name the site does not offer the device.</p>
+<p><code>POST /api/update/start</code> takes <code>what</code>:
+<code>firmware</code> runs what remains of the firmware's update, both copies,
+or the one pass when the device runs the firmware offered and this host's note
+says its backup is unfinished. <code>model</code> changes a working model, or
+installs one where the model does not work, on a device that runs firmware
+1.4.7 or later, <code>MODEL_FIRMWARE</code> in <code>hub.py</code> and in the
+page. On older firmware it is refused with 409 and <code>Update the firmware
+to 1.4.7 or later first.</code> where the site offers the device a firmware
+of at least that version, and with 409 and <code>No update is offered for
+this device.</code> where it does not. A device the site offers nothing is refused
+with 409 and <code>No update is offered for this device.</code> Before what the
+site offers is known, it is refused with 409 and <code>Reading what {site}
+offers.</code> while a read is under way, and with 409 and <code>Could not read
+what {site} offers. Press Check again.</code> once the last read did not
+succeed. It is refused
+while a run has the
+device or an update of it runs, and answers the device's <code>update</code>.
+The update runs to its end with no second request. Before anything is sent it
+reads the battery, refusing under 5% unless the device is on external power,
+and the boot information, refusing a running copy on trial, and fetches the
+<code>latest.json</code> of the device's folder and every file the update
+needs, from that folder, both copies' files for the firmware, each checked by
+its plain envelope. A fetch that fails stops the update with its reason, and
+a <code>latest.json</code> that is not read, or a file that is not the update
+asked for, stops it with no reason. A model change that ends with the model
+the site offers reads that model's <code>heads.json</code>. A pass stops the
+stream, has the library carry the file, the device check it and the library
+resume from the device's own count where it holds part of the same file, and
+ends a part of another file with the library's abort first. Where the device
+then reports a checksum that differs from the file's, as when an older sender
+lost a piece of the same file, the program ends what the device holds with
+the library's abort while the link is up, and sends the file once more from
+the start in the same press, a model's file as well as the firmware's, and
+the page does the same with the package. A second checksum that differs
+stops the update with the reason <code>the file arrived damaged</code>. A
+pass then asks the
+device once to start the copy it wrote, and never again, since a device that
+acted on the first such request refuses a second. It waits up to 15 seconds
+for the link to drop, asking the boot
+information with a 3 second wait when it does not, connects the device again
+by itself for up to a minute, and judges the pass by the copy the device runs
+and whether that copy is confirmed. The first of two passes writes the note as
+it asks the device to start the new copy, and the end of the second, or of the
+one pass of Finish, clears it. When the stream ran at the press it starts again at the
+end. The program never builds, signs or reads a file past its envelope.</p>
+<p>From the press to the end, every other route about that device answers 409
+with <code>{name} is taking an update. Wait until it ends.</code>, and the
+program's own reads pass it over: the poll of a device plugged in, and every
+read a panel makes. The library's clock resync, which the program runs,
+passes a device over while a file is carried to it, and a clock exchange
+that fails while the device restarts says nothing. <code>POST /api/disconnect</code> closes the link at once and
+ends the update with nothing more sent. A link that drops during the update
+is the update's, and no drop is said. The program keeps its note per device in
+<code>~/.local/share/intomind/updates.json</code>, as
+<code>{"0011223344556677": {"firmware": "1.4.6", "backup": "unfinished"}}</code>,
+and the page alone keeps the same under <code>ncc.updates</code> in the
+browser's storage. Every sentence an update shows is one of
+<code>tests/update-words.json</code>, which the program's
+<code>UPDATE_SAY</code> and the page's hold word for word.</p>
+<p>The page holds the browser's screen wake lock while its window is visible
+and focused, and lets it go otherwise.</p>
+<p>The page's security policy lets it connect to its own origin, the update
+site, and <code>https://feedback.intomind.com</code>, which it reaches only
+when a person sends a report of an issue, so whoever changes the page's
+<code>UPDATE_SOURCE</code> or <code>FEEDBACK_SOURCE</code> changes the
+address in <code>connect-src</code> in the policy at the top of the page
+too.</p>
+
+<h3>Reporting an issue or requesting a feature</h3>
+<p><b>Report an issue or request a feature</b>, in the page's footer, opens a
+card, whether or not the program serves the page, and every error notice, a
+notice made with the
+class <code>err</code>, carries <b>Report this as an issue</b>, which opens
+the same form inside the notice, with no text box. Nothing is sent before
+<b>Send</b> is pressed. The page then sends the report to IntoMind, as JSON,
+at <code>/report</code> under <code>FEEDBACK_SOURCE</code>,
+<code>https://feedback.intomind.com</code>, with no cookie and no
+referrer:</p>
+<pre><code>{"id": "K7Q2-9FXD-3MHT", "kind": "issue", "text": "...", "app": "page", "version": "1.4.4",
+ "system": {"os": "Windows", "browser": "Chrome 142"},
+ "device": {"product": "IntoMind One", "hardware": "1.1.7", "firmware": "1.4.6", "model": "Mu 171K"}}</code></pre>
+<p><code>id</code> is made for each report from the browser's secure random
+numbers, three groups of four of <code>ABCDEFGHJKLMNPQRSTUVWXYZ23456789</code>
+joined by hyphens, and is not shown. <code>kind</code> is <code>issue</code>,
+with the person's words in <code>text</code>, at most 300 characters, or
+<code>error</code>, with the notice's title, a colon and a space, and its
+body in <code>error</code>, at most 500 characters. <code>app</code> is
+<code>program</code> when the program serves the page and <code>page</code>
+when not, and <code>version</code> is the page's
+<code>COMMAND_CENTER_VERSION</code>. <code>system</code>, left out when its
+box is unticked, holds the operating system and the browser as the browser
+says them, each at most 80 characters. <code>device</code>, left out when its
+box is unticked or no device is shown, holds the name the update site's list
+gives the device's hardware, or else the product name the device gives, its
+hardware version, the firmware it runs, and its model's name where the site
+names the model it runs, each at most 40 characters and left out where not
+known. A report is taken when the answer is status 200 with
+<code>{"ok": true}</code>. Any other answer, or none within 20 seconds, is
+said as not sent, and what was typed is kept. A report taken may be followed
+by a contact note, at <code>/contact</code>, under the same id:
+<code>{"id": "K7Q2-9FXD-3MHT", "email": "...", "name": "...", "updates": true}</code>,
+with <code>name</code> left out when it is empty. The name is at most 80
+characters. The note's email is at most 254 characters and matches the rule
+a note is held to where it is received, which the page holds as
+<code>EMAIL_RULE</code>, and until it does neither the name nor Send
+works:</p>
+<pre><code>^[^\s@&lt;&gt;"',;:\\]+@[^\s@&lt;&gt;"',;:\\]+\.[^\s@&lt;&gt;"',;:\\]{2,}$</code></pre>
+<p>Every sentence the form shows is one of
+<code>tests/feedback-words.json</code>, which the page's
+<code>FEEDBACK_SAY</code> holds word for word.</p>
+
+<h3 id="own-update">The Command Center's own update</h3>
+<p>The program's version is <code>COMMAND_CENTER_VERSION</code>, one line of
+<code>hub.py</code> written as <code>COMMAND_CENTER_VERSION = "1.4.4"</code>,
+the same as the page's constant, which a test holds equal. The program reads
+<code>commandcenter/latest.json</code> under <code>UPDATE_SOURCE</code> when it
+starts, and again when a page opens its WebSocket and its last look is more
+than six hours old:</p>
+<pre><code>{"program": "1.4.6", "library": "1.4.6"}</code></pre>
+<p><code>program</code> is the newest program and <code>library</code> the
+version of the library it runs on, each three numbers. Only a program newer
+than this one by its three numbers is offered, and a list that cannot be read
+offers nothing and is not said. The public repository carries a tag for
+every version the site names, <code>v1.4.6</code> for 1.4.6, so tagging is
+part of publishing a release.</p>
+<p><code>POST /api/program/update</code> is refused with 409 and a sentence
+while a run records or a device takes an update, and with 409 and no words
+when nothing is offered. Otherwise the status says the version in
+<code>program.updating</code>, and the program starts <code>update.py</code>
+with its own Python and no argument, in a session of its own, and writes on
+its input one line, <code>{"new": "1.4.6", "library": "1.4.6", "argv": [...]}</code>,
+with the arguments the program was started with. It then lets every device
+go and ends, which closes that input.
+<code>update.py</code> changes nothing until it does. It refuses, before
+anything changes, a folder it cannot write to, as <code>folder</code>, a clone
+whose <code>origin</code> is not <code>https://github.com/intomind/commandcenter</code>,
+which is not on <code>main</code>, whose tracked files have changes, or whose
+own commits the new tag does not hold, as <code>changed</code>, and a version
+not newer than the one the folder's <code>hub.py</code> states, after which
+the program the folder holds starts and its note says done. It fetches, as
+<code>fetch</code>, the tag into a clone with <code>git fetch origin tag
+v1.4.6</code>, or for a plain copy the archive
+<code>archive/refs/tags/v1.4.6.zip</code> of the repository into a
+temporary folder, unpacked there. Either must hold <code>hub.py</code>,
+stating the version asked for, and <code>web/index.html</code>. It installs
+the library, as <code>library</code>, with <code>python -m pip install
+--isolated --index-url https://pypi.org/simple "intomind[analysis]==1.4.6"</code>,
+unless the library is already at that version or newer, by three numbers,
+when pip is not run and nothing about the library is put back later. It
+then puts the files in place, as <code>files</code>: a clone with
+<code>git merge --ff-only</code>, and a plain copy by copying every file of
+the archive over the folder, each file it replaces saved first to a folder
+beside the program's, named after it with <code>.update-backup-</code>. When
+that fails, the files replaced are put back, the files made are removed,
+and the library version that was installed before is installed again. Then
+it writes its note, <code>{"folder": ..., "result": "done", "reason":
+null}</code>, to <code>~/.local/share/intomind/commandcenter-update.json</code>,
+and starts the new program on trial, with the program's arguments, in the
+folder it was started in. The new program has 30 seconds to answer
+<code>GET http://127.0.0.1:8080/api/status</code> with
+<code>program.version</code> the version asked for, so every version keeps
+that field. Once it has, the backup folder is removed and it runs on. One
+that ends, does not answer in time, or answers as another version is
+stopped, the files are put back, a clone by <code>git reset --hard</code> to
+the commit it was at, the library is installed again where it was changed,
+the note says <code>start</code>, and the program that ran before starts.
+Every failure ends that way, with its reason in the note. The program reads
+the note as it starts, only for its own folder, and deletes it once it
+serves its page. From before it changes anything until it starts a program,
+<code>update.py</code> holds the file <code>.update-under-way</code> in the
+folder locked, the system's own lock on it, which goes with its process
+however it ends, and takes it away whichever way the update ends.
+<code>hub.py</code>, run as a program, first asks whether a running updater
+holds that lock. One that does, and it says <code>UNDER_WAY</code>, its
+<code>under.way</code>, and ends with a status that is not zero, before it
+imports the library or reads a file of its own. A mark no running updater
+holds it removes, and starts. <code>hub.sh</code>, the icon's launcher, tests
+the lock with <code>flock</code>, or else the <code>python3</code> on
+<code>PATH</code>, and while it is held starts no program, waits up to
+<code>UPDATE_WAIT_S</code>, five minutes, for the one the updater starts to
+answer, and opens its window onto it. Its command line takes
+<code>--repository</code>, <code>--index</code>, a folder of built
+libraries, <code>--package</code> and <code>--address</code>, the address
+the new program is tried at, for its tests, which point it at stand-ins on
+the machine. The program passes none of them.</p>
+<p>The page, served by the program, shows the offer, the update under way,
+done and failed from <code>program</code>, and opens the program's WebSocket
+again by itself whenever it closes. It keeps the version it waits for in the
+tab's <code>sessionStorage</code>, and loads the page again, once for each
+version, when the program it reaches states another version than its own.
+Every sentence it shows is one of
+<code>tests/program-update-words.json</code>, which the page's
+<code>PROGRAM_SAY</code> holds word for word, and of which the program holds
+the one it says itself in <code>PROGRAM_SAY</code>.</p>
+
+<h3>Analyses of several recordings</h3>
+<p><code>POST /api/analyze</code> takes <code>analysis</code>, the list of
+recordings in <code>labels</code>, and <code>params</code>. Before it runs,
+each of <code>params</code> is held to what the analysis's entry in the
+registry gives it: one typed <code>number</code> is a finite number within its
+<code>min</code>, <code>above</code>, <code>max</code> and a <code>below</code>
+that is a number, or is its <code>off</code> value, and one with
+<code>choices</code> is one of them. Then each band's low edge, a setting whose
+<code>below</code> names another setting, is below that setting, each as given
+or by default. A setting that fails is refused with 400 and a sentence naming it in
+words. A range that depends on the recording's sample rate, an entry's
+<code>rate</code> or <code>samples</code>, is checked by the analysis once it
+has read the recording, and its refusal is said with each setting in words.
+The page opened on its own holds <code>params</code> to the package's
+registry the same way. A number an analysis could not compute is
+<code>null</code> in the answer. The page shows a dash in its place in a
+result it has a renderer for, as it has for each of the library's analyses,
+and <code>null</code> in a result it shows as its JSON, as it shows one of an
+analysis of your own.
+An analysis registered <code>several</code> runs once, on all of them. The spectrum of
+several is their overlay. Any other analysis runs on each recording
+separately. One recording answers with its result alone. Several answer
+the first one's result with <code>results</code> beside it: every recording's
+own result, in the order given, each naming its recording in
+<code>_label</code>. A recording whose analysis fails says why in its
+<code>_error</code>, and the request fails only when every one does.</p>
+
 <h2>Exporting</h2>
 <p>Every format comes from <code>intomind.export</code>. This application writes
 no file format of its own, because a second writer is a second set of rules
-about what a capture means and the two would drift. The route offers
+about what a recording means and the two would drift. The route offers
 <code>export.FORMATS</code> and returns the exporter's summary unchanged,
 including its measurement of whether that file returned every sample at the
 value it was recorded at.</p>

@@ -1,13 +1,8 @@
 #!/usr/bin/env python3
 """Per-channel metrics for every capture, computed from the raw files.
 
-This exists because a number was typed into a document by hand, and it was the
-*good channel* of two. Prose once advertised "60 Hz line, RLD on: 95" as a
-property of the instrument. That was ch2. In the same recording ch1 read 814,
-and forty minutes later 30 011. ch1 had been broken since 2026-07-10 and the
-prose could not show it.
-
-So no metric of a capture is written by a human again. This regenerates
+A metric typed into a document by hand can describe one channel and hide
+another, so no metric of a capture is written by a person. This regenerates
 `captures/METRICS.md` from the `.npz` files, per channel, always both channels,
 directly from what the captures actually say.
 
@@ -34,7 +29,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 CAPTURES = ROOT / "captures"
 OUT = CAPTURES / "METRICS.md"
 
-BAND = (5.0, 45.0)  # in-band, as every RLD and noise figure in this repo uses
+BAND = (5.0, 45.0)  # in-band power, 5 to 45 Hz
 
 
 def metrics(npz: pathlib.Path) -> dict | None:
@@ -86,12 +81,11 @@ def metrics(npz: pathlib.Path) -> dict | None:
 def collect() -> tuple[list[dict], list[tuple[str, str]]]:
     """(rows, excluded). An ABORTED run is not a recording and is never analyzed.
 
-    This table used to include them, silently, in the same rows as real data: a run
-    whose link died mid-capture, whose stop was never acknowledged and whose tail may
-    be missing, rendered indistinguishable from one that completed. `provenance.verify`
-    has always known the difference; this file simply never asked. Excluded runs
-    are LISTED, not dropped -- a table that quietly omits things reads as "everything
-    is here" when it is not.
+    A run whose link died mid-capture, whose stop was never acknowledged and whose
+    tail may be missing would read, in the same rows as real data, as one that
+    completed, so `provenance.aborted_reason` keeps it out of the rows. Excluded
+    runs are LISTED, not dropped -- a table that quietly omits things reads as
+    "everything is here" when it is not.
     """
     rows, excluded = [], []
     for npz in sorted(CAPTURES.glob("*.npz")):
@@ -110,8 +104,8 @@ def render(rows: list[dict], excluded: list[tuple[str, str]]) -> str:
         "# Capture metrics — GENERATED, DO NOT EDIT",
         "",
         "Regenerate with `python3 tools/capture_metrics.py --write`. Every figure is",
-        "**per channel**: the defect that hid for four days was a channel-averaged",
-        "claim in prose.",
+        "**per channel**: an average across channels can hide a problem in just",
+        "one of them.",
         "",
         "`band` = in-band power 5–45 Hz (µV²). `mains` = PSD at the site's mains",
         "frequency (µV²/Hz). `dc` = mean offset (mV), the best single evidence an",

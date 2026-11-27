@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <!-- The IntoMind Command Center. An instrument: a lit screen in a bezel,
-       showing the two channels on one timebase.
-       Colours are the page's own. The bezel is the blue of its primary
-       action (#2f6ea8), ch1 green then ch2 blue, in that order because that is
-       the order hub.html draws them in.
+  <!-- Command Center's icon. An instrument: a lit screen in a bezel,
+       showing two channels on one timebase.
+       The bezel is the blue of the page's primary action (#2f6ea8), and ch1
+       is green then ch2 blue, the order in which the page's spectrum chart
+       colors a recording's first two channels.
        The bezel exists for the dock: a dark panel alone renders as a black
        square at 24 px. Two waveform cycles, not six, for the same reason. -->
   <defs>

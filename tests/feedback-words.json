@@ -1,0 +1,19 @@
+{
+  "about": "Every sentence a person reads when reporting an issue or asking for a feature. The program's and the page's tests hold the sentences they show to this file. Placeholder: {count} the characters typed so far.",
+  "link": "Report an issue or request a feature",
+  "title": "Report an issue or request a feature",
+  "ask": "What went wrong, or what should be added?",
+  "count": "{count} / 300",
+  "system": "Include my operating system and browser",
+  "device": "Include my device's firmware and model",
+  "send": "Send",
+  "cancel": "Cancel",
+  "error.button": "Report this as an issue",
+  "sent": "Sent. Thank you.",
+  "failed": "Could not send. Try again.",
+  "contact": "If you share your contact info we may follow up with you. We won't use this data for anything else.",
+  "email": "Email",
+  "name": "Name",
+  "updates": "Send me updates on IntoMind products",
+  "skip": "No thanks"
+}

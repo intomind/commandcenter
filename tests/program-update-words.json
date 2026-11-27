@@ -1,0 +1,19 @@
+{
+  "about": "Every sentence a person reads about the Command Center's own update. The program's and the page's tests hold the sentences they show to this file. Placeholders: {new} the version offered, {mine} the version that runs, {reason} one entry of reasons.",
+  "available": "Command Center {new} is available. This one is {mine}.",
+  "now": "Update now",
+  "later": "Later",
+  "held.run": "A recording is running. Stop it, then update.",
+  "step": "Updating the Command Center to {new}. This page comes back by itself.",
+  "done": "The Command Center is now {new}.",
+  "under.way": "The Command Center is being updated. It starts by itself when the update is done.",
+  "failed": "Could not update the Command Center: {reason}. This one is {mine}, as before.",
+  "reasons": {
+    "fetch": "the new version could not be fetched",
+    "library": "the library could not be installed",
+    "files": "the program's files could not be replaced",
+    "start": "the new version did not start",
+    "changed": "this copy has changes of its own",
+    "folder": "its folder cannot be written to"
+  }
+}

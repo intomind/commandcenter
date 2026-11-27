@@ -2,15 +2,13 @@
 
     python3 tests/test_american.py
 
-The rule, 2026-08-19: the app uses only American English, and British
-spellings had crept in everywhere. It should not have to be said twice, so
-this is the saying, mechanized. A British identifier is the same mistake as
-a British label, one layer down.
+The app uses American English only, in its text and its identifiers alike.
+A British identifier is the same mistake as a British label, one layer down.
 
 WHAT IS NOT CHECKED: `captures/`. A recording is the record of what happened and is never
 edited to fix a spelling, which is also why the parameter label map
-still carries the old `centre_s` key: three saccade captures were
-recorded under it and they still have to render a label.
+still carries the old `centre_s` key: recordings that carry it still have
+to render a label.
 """
 from __future__ import annotations
 import pathlib, re, sys, traceback
@@ -57,8 +55,8 @@ _ODD = ("analogue|catalogue|grey|learnt|spelt|dreamt|whilst|amongst"
         "|appal(?!l)|instalment")
 
 # STARTS AFTER ANYTHING THAT IS NOT A LETTER, not at a word boundary. An
-# underscore IS a word character, so `\b` walked straight past `wire_colours`
-# and `n_centres`. A British identifier is the same mistake as a British
+# underscore IS a word character, so `\b` would walk straight past
+# `wire_colours` and `n_centres`. A British identifier is the same mistake as a British
 # label, one layer down, and it is the layer that is easy to miss.
 _PLAIN = re.compile(r"(?<![a-zA-Z])(?:" + _OUR + "|" + _RE + "|" + _ODD
                     + r")\w*", re.IGNORECASE)
@@ -86,13 +84,22 @@ _FINE = {
     "treatis", "valis", "anis", "mortis", "tortois", "porpois", "turquois",
     "apprais", "malais", "mayonnais", "televis", "circumcis", "pois",
     "reprais", "assis", "liais", "cris", "iris", "trellis", "premis",
-    # An arris is the edge where two surfaces meet. This is a CAD repository.
+    # An arris is the edge where two surfaces meet, and arrises, its plural,
+    # is spelled the same in American English.
     "arris",
 }
+
+#: Standard HTML attribute names, as the standards spell them, which no
+#: page can respell. Each is read as the name it is, and only whole, as an
+#: attribute is written in markup, a script or a style, so the word inside
+#: it is still caught everywhere else.
+STANDARD_NAMES = ("aria-labelledby",)
+_STANDARD = re.compile(r"(?<![\w-])(?:" + "|".join(map(re.escape, STANDARD_NAMES)) + r")(?![\w-])")
 
 
 def british(line: str):
     """The first British spelling in a line, or None."""
+    line = _STANDARD.sub(" ", line)
     for pat in (_PLAIN, _ANALYSE):
         m = pat.search(line)
         if m:
@@ -118,21 +125,22 @@ def british(line: str):
             return m.group(0)
     return None
 
-#: Trees that are not ours to spell, or that hold records rather than source.
-SKIP_PARTS = {".git", "__pycache__", ".venv", "captures", "results"}
+#: Trees whose spelling is not this repository's, or that hold records rather
+#: than source. `vendor` is the JavaScript package, copied file for file, and
+#: its spelling is the package's own.
+SKIP_PARTS = {".git", "__pycache__", ".venv", "captures", "results", "vendor"}
 
 LOOK_AT = (".py", ".md", ".txt", ".json", ".html", ".js", ".css", ".sh", ".c",
            ".h", ".rs", ".toml", ".cfg", ".conf", ".yml", ".yaml", ".ini")
 
-#: Whole files that are records rather than prose. What was written down at
-#: the time is what was written down at the time.
+#: Whole files that are records rather than prose, which are not checked.
 SKIP_FILES = set()
 
 #: Lines allowed to say it, each because it names an old recorded key that
 #: still has to be readable. Matched on the whole stripped line.
 ALLOWED = (
     "centre_s:'Time back at center (s)',",
-    "and was `centre_s` before it, and three captures were recorded under the",
+    "BOTH SPELLINGS OF THE SACCADE PARAMETER. `centre_s` is the older spelling",
 )
 
 
@@ -168,8 +176,8 @@ def test_no_british_spelling_anywhere():
 
 
 def test_the_guard_can_actually_see_one():
-    """A checker that matches nothing passes forever. This is the proof that
-    it is looking, and every line here was a real miss at some point."""
+    """A checker that matches nothing passes forever, so each line here has to
+    be reported as British."""
     for bad in ("the colour of the centre", "normalising the analogue signal",
                 "a grey neighbour, unrecognised", "def _digitise(x):",
                 "def test_quantisation_step():", "centring the fibre",
@@ -180,8 +188,8 @@ def test_the_guard_can_actually_see_one():
 
 def test_the_guard_does_not_cry_about_words_that_are_the_same():
     """`analysis` and `analyses` are spelled the same on both sides, and an
-    -ise blanket eats noise, precise, promise, exercise and forty more. Every
-    word here was a false alarm the first time this was written."""
+    -ise blanket eats noise, precise, promise, exercise and forty more. No
+    word here may be reported."""
     for ok in ("analysis", "analyses", "noise", "precise", "promise",
                "premise", "exercise", "otherwise", "raise", "raised", "wise",
                "concise", "expertise", "supervise", "supervisor", "improvise",
@@ -191,6 +199,21 @@ def test_the_guard_does_not_cry_about_words_that_are_the_same():
                "fulfillment", "instill", "distill", "enroll", "installment",
                "dialogue", "moisture", "revision", "precision"):
         assert british(ok) is None, ok
+
+
+def test_a_standard_html_attribute_name_is_read_as_the_name_it_is():
+    """A page names a standard HTML attribute as the standard spells it,
+    which no page can respell, so `aria-labelledby` is read as the
+    attribute's name, in markup, in a script and in a style. The word in it
+    is still caught everywhere else: in prose, in an identifier, in a name
+    that is not the standard's, and beside the attribute on the same
+    line."""
+    for ok in ("<div id=setTabs role=group aria-labelledby=setLabel>",
+               "row.setAttribute('aria-labelledby','setLabel');", "[aria-labelledby]{outline:none}"):
+        assert british(ok) is None, ok
+    for bad in ("the row is labelled BCI settings", "<div aria-labelledby=setLabel>, the row is labelled",
+                "def labelled_by(x):", "<div data-labelledby=x>", "<div aria-labelledbyx=y>"):
+        assert british(bad) is not None, bad
 
 
 def main() -> int:

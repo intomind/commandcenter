@@ -2,10 +2,10 @@
 """Assert the electrode montage of captures recorded before it was structured.
 
     python3 tools/mark_montage.py --list
-    python3 tools/mark_montage.py --source "config/site.json electrode_montage, unchanged since 2026-07-14" --dry-run
+    python3 tools/mark_montage.py --source "config/site.json electrode_montage" --dry-run
     python3 tools/mark_montage.py --source "..."
 
-Captures made before 2026-08-06 recorded the montage as one English sentence
+Captures made before the montage was recorded structurally hold it as one English sentence
 and nothing else. The sentence is real evidence -- it was written by the person
 wearing the electrodes -- so those captures can be described structurally after
 the fact. What they cannot be is *indistinguishable* from captures that
@@ -24,10 +24,10 @@ capture. Three reasons, and the first is the one that matters:
      do its job is doing the wrong job.
 
 **`--source` is mandatory and is not decoration.** It is the artifact the
-montage was read FROM. The tool refuses to invent one, exactly as the deleted
-`mark_legacy.py` refused to write a board revision without a `--source` citing
-the artifact it came from -- guessing a montage pools recordings across a
-change of electrodes, and that is worse than a capture nobody can describe.
+montage was read FROM. The tool refuses to invent one, as the library's
+`provenance.assert_revision` refuses a board revision given without the source
+it came from -- guessing a montage pools recordings across a change of
+electrodes, and that is worse than a capture nobody can describe.
 
 **Prose must agree.** A capture is only marked when its own
 `electrode_montage` sentence matches the one the structured montage carries.

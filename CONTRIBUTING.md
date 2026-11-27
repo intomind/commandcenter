@@ -35,7 +35,7 @@ agree as well, and say so on the pull request.
   hard to keep.
 - The house style: American English, plain sentences, no abbreviation a
   reader has to look up.
-- Nothing that names hardware this library does not support. The device
+- Nothing that names hardware this application does not support. The device
   is the authority on what the device is, and a table of specific
   hardware here is a defect.
 
@@ -43,7 +43,7 @@ agree as well, and say so on the pull request.
 
 - Code you did not write, or code whose license is not compatible.
 - A dependency added for something small. Every dependency is a thing
-  that has to keep working for as long as this library does.
+  that has to keep working for as long as this application does.
 - Anything that makes a recording less honest: a silent gap, an invented
   sample, a statistic that was not measured.
 
@@ -70,6 +70,10 @@ them false is a change to refuse.
 4. **A recording states how it was produced, and says unknown when it does not
    know.** `context.py` declares where the recordings live and which source
    tree recorded them, and declares a site only if this installation has one.
+   Where the device sat comes from the library as well: its wiring preset, the
+   positions, what is under each, and the placement every recording carries.
+   The page holds a person's choice and nothing more, and a device with no
+   preset gets no list.
 5. **The library owns the formats.** Exports go through `intomind.export` and
    nothing here writes a file format of its own. A second writer is a second
    set of rules about what a recording means.
@@ -77,22 +81,29 @@ them false is a change to refuse.
 What is deliberately not here: any register level. There is no register map,
 no register cache, and no second control path behind the link. The device's
 processing chain is set through the library's own operations, in the
-device's words. Head training in the browser is also not here: the library
-trains a head from a recording and uploads it, and one implementation is how
-what a head produces on the device stays identical to what it produces on
-the host.
+device's words. Nor is there head math of the page's own: a head is trained
+by the library through the program, or by the JavaScript package in the
+browser, which is held to the library, so what a head produces on the device
+stays what it produces on the host. The head training experiment is one way
+to train. A labeled embeddings file trains a head as well, a head trained
+anywhere else uploads as it is, and a change that closes either way is a
+change to refuse.
 
 Some working rules. Real numbers only, from the code that measured them. An
-export says what it cost by measuring the file it wrote. Nothing works until
-it is checked against a build, a test, or hardware. The page is one file
-with no build step and no external requests, keep it so. A control that
-cannot do anything is worse than an absent one, so a route and its panel are
-deleted together.
+export says what it cost by measuring the file it wrote. A change counts as
+working only once a build, a test or a device has shown it working. The page
+is one file with no build step. It requests nothing from anywhere except its
+own origin, https://download.intomind.com and https://feedback.intomind.com.
+It reads what the first offers, downloads an update only when a person asks
+for one, and sends a report to the second only when a person presses Send. A
+control that cannot do anything is worse than an absent one, so a route and
+its panel are deleted together.
 
 | | |
 |---|---|
 | `hub.py` | the local server: routes, recording lifecycle, device ownership |
-| `hub.html` | the page, one file, no build step |
+| `web/index.html` | the page, one file, no build step |
+| `web/vendor/` | the JavaScript package, as built, file for file |
 | `context.py` | where this installation's recordings are, stated once |
 | `hub.sh`, `install-launcher.sh` | the desktop launcher |
 | `tools/` | the recording command lines |

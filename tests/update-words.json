@@ -1,0 +1,112 @@
+{
+  "about": "Every sentence a person reads about an update, and about a head from the download site. The program's and the page's tests hold the sentences they show to this file. Placeholders: {name} the device's name as the host shows it, {was} the firmware it ran when the update began, {to} the firmware being installed, {now} the firmware it runs at this moment, {model} the name of the model the site offers, for example Mu 171K, {site} the download site without its scheme, {percent} a whole number, {reason} one entry of reasons, {n} the step, {seconds} and {status} whole numbers, {needs} the firmware a model change needs, 1.4.7, {heads} the heads named, each as its name and slot.",
+  "buttons": {
+    "firmware": "Update the firmware to {to}",
+    "finish": "Finish the update",
+    "model": "Change the model to {model}",
+    "install": "Install model {model}",
+    "check": "Check again"
+  },
+  "lines": {
+    "firmware.available": "Firmware {was}. Firmware {to} is available.",
+    "firmware.current": "Firmware {to}. Up to date.",
+    "firmware.newer": "Firmware {now}. Newer than the {to} offered.",
+    "firmware.plain": "Firmware {now}.",
+    "firmware.unfinished": "Firmware {to}. The update is not finished: the backup copy does not hold {to} yet.",
+    "model.current": "Model {model}. Up to date.",
+    "model.other": "The device runs another model. Model {model} is available.",
+    "model.broken": "The model on the device does not run.",
+    "model.firmware": "Update the firmware to {needs} or later first.",
+    "source.known": "Updates come from {site}. What it offers is read when the device connects, and a file is fetched only on your press.",
+    "source.reading": "Reading what {site} offers.",
+    "source.unreadable": "Could not read what {site} offers: {reason}. Press Check again.",
+    "source.unreadable.plain": "Could not read what {site} offers. Press Check again.",
+    "source.none": "No update source is set.",
+    "none.offered": "No update is offered for this device."
+  },
+  "notes": {
+    "firmware": "An update puts the new firmware in both of the device's copies, the one it runs and its backup. The device restarts twice and connects again by itself. Keep it switched on and close by until this says it is done.",
+    "model": "A model change replaces the model on the device and restarts it once. Your heads stay in their slots.",
+    "head": "The device restarted, so its built-in head is selected again. Your heads are still in their slots."
+  },
+  "asks": {
+    "heads.one": "Change the model to {model}? This head in your slots was not trained with it, so it won't fit it: {heads}. It stays in its slot.",
+    "heads.many": "Change the model to {model}? These heads in your slots were not trained with it, so they won't fit it: {heads}. They stay in their slots."
+  },
+  "steps": {
+    "prefix": "Step {n} of 2. ",
+    "fetch.firmware": "Fetching firmware {to} from {site}.",
+    "send.first": "Sending firmware {to} to the device: {percent}%.",
+    "check.first": "The device is checking firmware {to}.",
+    "restart.first": "The device is restarting into firmware {to}. It connects again by itself.",
+    "send.backup": "Sending firmware {to} to the backup copy: {percent}%.",
+    "check.backup": "The device is checking its backup copy.",
+    "restart.backup": "The device is restarting once more. It connects again by itself.",
+    "wait": "The device has not come back yet. Keep it switched on and close by, then press Connect to carry on.",
+    "fetch.model": "Fetching model {model} from {site}.",
+    "send.model": "Sending model {model} to the device: {percent}%. Predictions wait until this is done.",
+    "check.model": "The device is checking model {model}.",
+    "restart.model": "The device is restarting with model {model}. It connects again by itself."
+  },
+  "done": {
+    "firmware": "Done. The device runs firmware {to}, and its backup copy holds {to} too.",
+    "model": "Done. The device runs model {model}."
+  },
+  "stops": {
+    "battery": "Charge the device above 5%, or plug it in, before updating.",
+    "starting": "The device has not finished starting the firmware it runs. Disconnect it, connect it again, then press the button again.",
+    "fetch.firmware": "Could not fetch firmware {to} from {site}: {reason}. Nothing was sent to the device.",
+    "fetch.model": "Could not fetch model {model} from {site}: {reason}. Nothing was sent to the device.",
+    "fetch.firmware.plain": "Could not fetch firmware {to} from {site}. Nothing was sent to the device.",
+    "fetch.model.plain": "Could not fetch model {model} from {site}. Nothing was sent to the device.",
+    "send.first": "The update stopped while firmware {to} was being sent: {reason}. The device runs firmware {was} as before. Press Update the firmware to {to} to carry on.",
+    "refused.first": "The device refused firmware {to}: {reason}. It runs firmware {was} as before.",
+    "restart.first": "The device holds firmware {to} but did not restart into it: {reason}. It runs firmware {was}. Press Update the firmware to {to} to try again.",
+    "unanswered.firmware": "The device holds firmware {to} and starts it the next time it is switched on. Switch it off and on, then press Connect to carry on.",
+    "back.first": "The device went back to firmware {was}: firmware {to} did not start. Press Update the firmware to {to} to try again.",
+    "same.first": "The device restarted and still runs firmware {was}. Press Update the firmware to {to} to try again.",
+    "other": "The device runs firmware {now}, not {to}.",
+    "unfinished": "The device runs firmware {to}. The update is not finished: {reason}. Press Finish the update.",
+    "starting.after": "The device runs firmware {to} but has not finished starting it. Disconnect it, connect it again, then press Finish the update.",
+    "model.unchanged": "The update stopped before the model on the device was changed: {reason}. The device runs its model as before.",
+    "unanswered.model": "The device holds model {model} and starts it the next time it is switched on. Switch it off and on, then press Connect to carry on.",
+    "model.broken": "The update stopped while model {model} was being sent: {reason}. The model on the device does not run until a model is installed. Recording and streaming work as before. Press Install model {model}.",
+    "model.restart": "The device restarted, and model {model} does not run. Press Install model {model} to send it again."
+  },
+  "holds": {
+    "other": "{name} is taking an update. Wait until it ends.",
+    "tab": "{name} is taking an update in another tab. Wait until it ends.",
+    "disconnect.firmware": "{name} is taking an update. Disconnect anyway? The update stops, and the device keeps running the firmware it runs now.",
+    "disconnect.model": "{name} is taking an update. Disconnect anyway? The update stops, and the model on the device may not run until it is installed again."
+  },
+  "heads": {
+    "from": "Heads from IntoMind",
+    "source": "A head from IntoMind: {name}",
+    "fetch": "Could not fetch head {name} from {site}: {reason}.",
+    "fetch.plain": "Could not fetch head {name} from {site}."
+  },
+  "states": {
+    "updating": "Taking an update",
+    "restarting": "Restarting for an update"
+  },
+  "reasons": {
+    "link": "the connection to the device dropped",
+    "stalled": "the device stopped answering",
+    "refusing": "the device stopped taking the file",
+    "backup.start": "the backup copy did not start",
+    "site.timeout": "no answer came within {seconds} seconds",
+    "site.status": "the site answered {status}",
+    "site.unreachable": "the site could not be reached",
+    "device.busy": "the device is busy with another transfer",
+    "device.streaming": "the device is streaming",
+    "device.memory": "the device could not write to its memory",
+    "verify.length": "the file's length is not what it states",
+    "verify.malformed": "the file is not a valid update",
+    "verify.slot": "the file is built for the device's other copy",
+    "verify.hash": "the file arrived damaged",
+    "verify.signature": "the file is not signed by IntoMind",
+    "verify.counter": "the file is older than the firmware the device accepts",
+    "verify.key": "the file is not made for this device",
+    "unknown": "no reason was given"
+  }
+}
