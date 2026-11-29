@@ -18,7 +18,7 @@ import tarfile
 
 WEB = pathlib.Path(__file__).resolve().parent.parent / "web"
 PAGE = (WEB / "index.html").read_text()
-VENDOR = WEB / "vendor" / "intomind-sdk-1.4.4"
+VENDOR = WEB / "vendor" / "intomind-sdk-1.4.5"
 UPDATE_SITE = "https://download.intomind.com"
 FEEDBACK_SITE = "https://feedback.intomind.com"
 

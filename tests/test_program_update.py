@@ -28,7 +28,7 @@ SAY = {k: v for k, v in WORDS.items() if k != "about"}
 #: device taking an update.
 UPDATE_WORDS = json.loads((ROOT / "tests" / "update-words.json").read_text())
 FEEDBACK_WORDS = json.loads((ROOT / "tests" / "feedback-words.json").read_text())
-MINE, NEWER = "1.4.4", "1.4.6"
+MINE, NEWER = "1.4.5", "1.4.6"
 
 
 def fill(text: str, **values) -> str:

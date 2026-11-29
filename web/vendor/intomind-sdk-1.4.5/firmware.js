@@ -11,6 +11,13 @@
  * lead-off bits are no verdict until its first judgment of a stream.
  */
 export const JUDGES_FROM = [1, 4, 6];
+/**
+ * The first firmware of the IntoMind device that says in each packet whether
+ * its lead-off bits are a judgment: data flag bit 5, `leadoff_judged`
+ * (protocol 1.4, section 28.3). From this one a host reads the bits from the
+ * packets that carry the flag and keeps no clock of its own.
+ */
+export const MARKS_JUDGMENT_FROM = [1, 4, 7];
 /** Whether firmware `a` is `b` or later, compared as Python compares tuples. */
 export function firmwareAtLeast(a, b) {
     for (let i = 0; i < Math.min(a.length, b.length); i++)

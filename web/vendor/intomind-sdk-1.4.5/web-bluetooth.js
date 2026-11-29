@@ -14,7 +14,7 @@ import { hostClocks } from "./capture/clock.js";
 import * as J from "./capture/pyjson.js";
 import { configAfter } from "./capture/record.js";
 import { cannotCheckContact } from "./firmware.js";
-import { DEVICE_INFO, EMBEDDING_FORMS, EmbeddingAssembler, FILL, GAIN_BY_CODE, IDENTIFY_MAX_SECONDS, INDICATOR_LEVELS, INDICATOR_LEVEL_NAMES, Invalid, MODES, MODE_BY_CODE, NAME_MAX_COMPOSED, RATE_BY_CODE, SERVICE, UPDATE_OPS, checkChain, composeName, decodeCatalog, NO_ENCODER_ID, decodeConverterRegisters, decodeHead, decodeHeadEncoders, decodeHeads, decodeModelInfo, decodeModelInterval, decodeNameParts, decodePipelineState, decodeStatus, decodeTimeSync, decodeUpdateQuery, decodeUpdateResponse, encodeChain, encodeModelInterval, encodeNameParts, encodeRequest, nameFits, uuid, withEncoders, } from "./protocol.js";
+import { DEVICE_INFO, EMBEDDING_FORMS, EmbeddingAssembler, FILL, GAIN_BY_CODE, IDENTIFY_MAX_SECONDS, INDICATOR_LEVELS, INDICATOR_LEVEL_NAMES, Invalid, MODES, MODE_BY_CODE, NAME_MAX_COMPOSED, OPCODES, RATE_BY_CODE, SERVICE, UPDATE_OPS, checkChain, composeName, decodeCatalog, NO_ENCODER_ID, decodeConverterRegisters, decodeHead, decodeHeadEncoders, decodeHeads, decodeModelInfo, decodeModelInterval, decodeNameParts, decodePipelineState, decodeStatus, decodeTimeSync, decodeUpdateQuery, decodeUpdateResponse, encodeChain, encodeModelInterval, encodeNameParts, encodeRequest, nameFits, uuid, withEncoders, } from "./protocol.js";
 import { LINK_DOWN, refusal } from "./refusal.js";
 import { slotRefusal } from "./slot.js";
 import { Session, SessionError, Unanswered } from "./session.js";
@@ -404,7 +404,8 @@ export class Connection {
      * on a 247-byte link, and as many as fit when not given. The device starts
      * its sample index again at every start, so a stream's index does not
      * carry on from the stream before it, whether `newEpoch` is true or false:
-     * a stream's first sample is index 1, or 0 in the synthetic signal. Unless
+     * a stream's first sample is index 1, in the synthetic signal too from
+     * firmware 1.4.7, where it was 0 after a reset before it. Unless
      * `newEpoch` is false, the index is also reset first, as `resetEpoch`
      * resets it. A link that is down refuses before anything is written, and
      * an answer other than ok throws a `SessionError` in the library's words.
@@ -671,13 +672,25 @@ export class Connection {
             throw new Invalid(`ValueError: the form is one of ${strList(Object.keys(EMBEDDING_FORMS))}, not ${J.shown(form)}`);
         }
         const o = own(this);
+        // While embeddings are on in another form, the reader for that form
+        // stays until the device's answer arrives, and the reader for the new
+        // form replaces it then (protocol 1.4, section 31.6): nothing in the
+        // earlier form follows the answer but a notification already on its
+        // way, and a window of the earlier form that ends before the answer is
+        // read whole by the reader that was in place for it. With embeddings
+        // off there is no earlier form to read, and the reader goes in before
+        // the request is written.
+        const earlier = this.#assembler;
+        let reader = null;
         try {
             if (form !== "off") {
                 const info = await this.modelInfo();
                 if ((form === "tokens" || form === "both") && info.tokensPerChannel === 0) {
                     throw new SessionError("RuntimeError: this device's model declares no tokens, so it cannot send the token form");
                 }
-                this.#assembler = new EmbeddingAssembler(this.info.channels, info.tokensPerChannel, form);
+                reader = new EmbeddingAssembler(this.info.channels, info.tokensPerChannel, form);
+                if (earlier === null)
+                    this.#assembler = reader;
                 if (onWindow !== undefined)
                     this.onEmbedding = onWindow;
                 if (this.#embeddingsListener === null)
@@ -687,15 +700,15 @@ export class Connection {
         }
         catch (e) {
             // The form this side believes is what was last set with success, and
-            // after a request that failed that may not be the device's.
+            // after a request that failed that may not be the device's. A reader
+            // that was in place for an earlier form stays in place.
             o.inDoubt = true;
             throw e;
         }
+        this.#assembler = reader;
         o.form = form;
         o.changes += 1;
         o.inDoubt = false;
-        if (form === "off")
-            this.#assembler = null;
     }
     /**
      * Gather whole windows of the encoder's output while the device streams,
@@ -764,7 +777,10 @@ export class Connection {
             catch {
                 running = null;
             }
-            if (running && running !== head.encoderId) {
+            // A device whose model is not ready names no encoder: its id reads
+            // all zeros (protocol 1.4, section 33), and there is nothing to
+            // compare the head's with.
+            if (running && running !== NO_ENCODER_ID && running !== head.encoderId) {
                 console.warn(`this head was trained beside encoder ${head.encoderId} and the device runs ${running}; ` +
                     "it is stored and will run, and its outputs may mean nothing");
             }
@@ -1041,8 +1057,19 @@ export class Connection {
      * after. The session takes the stream as stopped, as the Python library's
      * `Device.disconnect` does, and nothing is written for it. The device
      * turns embeddings off at disconnect, so this side takes them as off.
+     *
+     * Before any of that, on a link that is up, the device is asked to end
+     * the link from its own side (protocol 1.4, section 30). Some systems
+     * keep the link to a paired device after the program that used it has let
+     * go, and the device then stays connected and cannot be found by anyone
+     * until it is switched off: only the device can end such a link. A device
+     * with firmware 1.4.7 or later answers ok and ends it, and this waits up
+     * to a second for the link to go. A device before 1.4.7 answers that the
+     * request is not valid, and then, as when no answer comes within a second
+     * or the write fails, this side lets go as it always has.
      */
     async disconnect() {
+        await this.#askDeviceToEndTheLink();
         const subscribed = this.#embeddingsListener === null ? NOTIFYING : [...NOTIFYING, FILL.EMBEDDINGS];
         for (const fill of subscribed) {
             const c = this.#characteristics.get(fill);
@@ -1070,6 +1097,52 @@ export class Connection {
         o.changes += 1;
         o.inDoubt = false;
         this.#assembler = null;
+    }
+    /**
+     * Send DISCONNECT and wait for what follows, as `disconnect` says. Asked
+     * only while the link is up and Control Response is subscribed to, so the
+     * answer can be heard. The answer is heard as every answer is, by a
+     * listener of this connection's own, so nothing waits behind another
+     * exchange and nothing is owed afterward. The write itself is waited for
+     * no longer than its answer is: on a link the browser still holds to a
+     * device that has restarted, a write is never finished. Never throws.
+     */
+    async #askDeviceToEndTheLink() {
+        const response = this.#characteristics.get(FILL.CONTROL_RESPONSE);
+        if (!this.#server.connected || !this.#characteristics.has(FILL.CONTROL))
+            return;
+        if (response === undefined || !this.#subscriptions.some(([c]) => c === response))
+            return;
+        let off = () => { };
+        let cancel = () => { };
+        const status = new Promise((resolve) => {
+            off = this.on((event) => {
+                if (event.type === "answer" && event.answer.opcode === OPCODES.disconnect)
+                    resolve(event.answer.status);
+            });
+            cancel = after(END_LINK_WAIT_S, () => resolve(null));
+        });
+        try {
+            const sent = this.send({ characteristic: FILL.CONTROL, bytes: encodeRequest("disconnect"), withResponse: true });
+            // A write that fails once nothing waits for it any longer is nobody's.
+            sent.catch(() => { });
+            if ((await Promise.race([sent.then(() => status), status])) !== 0)
+                return;
+            const until = nowMs() + END_LINK_WAIT_S * 1000;
+            while (this.#server.connected && nowMs() < until) {
+                await new Promise((resolve) => {
+                    after(0.01, resolve);
+                });
+            }
+        }
+        catch {
+            // A write the link no longer carries: nothing was asked, and this
+            // side lets go as it always has.
+        }
+        finally {
+            off();
+            cancel();
+        }
     }
     /**
      * Write to the update service and wait for its answer to the same
@@ -1223,6 +1296,12 @@ function intList(values) {
 function strList(values) {
     return `[${values.map((v) => J.quoted(v)).join(", ")}]`;
 }
+/**
+ * How long `disconnect` waits for the device's answer to DISCONNECT, and
+ * then for the link to go once the device has said it will end it, in
+ * seconds.
+ */
+const END_LINK_WAIT_S = 1;
 /** The characteristics this transport subscribes to, in the order it tries them. */
 const NOTIFYING = [
     FILL.EEG_DATA,

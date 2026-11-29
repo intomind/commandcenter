@@ -304,7 +304,9 @@ async def test_a_firmware_update_runs_both_passes_and_sends_nothing_but_its_own(
         r.program.emit = watched
         pressed = await r.press()
         done = await r.ended()
-        await r.until(lambda: one.streaming)
+        # The device streams once it has taken the start, and the program has
+        # the live view on once it has heard the device's answer to it.
+        await r.until(lambda: one.streaming and r.unit().live)
         assert pressed.status == 200
         assert done["said"] == say("done", "firmware", to="1.4.6"), done
         assert _copies(one) == ["1.4.6", "1.4.6"] and one.confirmed and one.running == 0
@@ -693,17 +695,20 @@ async def test_a_file_refused_at_its_first_32_bytes_is_answered_as_the_device_an
     """As the firmware does it. A file whose first 32
     bytes the device refuses fails there: every later write is dropped, the
     progress check says the transfer failed at 32 bytes, with the checksum
-    over the whole write that brought the 32nd byte, and FINISH answers no
-    transfer with the device's verdict. A model's transfer refused so
-    leaves the model stopped until that FINISH, or an ABORT, after which it
-    runs again, since nothing was written."""
-    import hashlib, struct, zlib
+    over the whole write that brought the 32nd byte on firmware 1.4.6 and
+    over those 32 bytes from 1.4.7, and FINISH answers with the device's
+    verdict, no transfer on 1.4.6 and verification failed from 1.4.7. A
+    model's transfer refused so leaves the model stopped until that FINISH,
+    or an ABORT, after which it runs again, since nothing was written."""
+    import hashlib, itertools, struct, zlib
     from intomind import protocol as P
-    for target, file, verdict, end in (("app", update_file("app", 1, key=2), "key id", "finish"),
-                                       ("app", update_file("app", 0), "slot", "finish"),
-                                       ("weights", update_file("weights", key=2), "key id", "finish"),
-                                       ("weights", update_file("weights", key=2), "key id", "abort")):
-        one = One(firmware=(1, 4, 7))
+    for firmware, (target, file, verdict, end) in itertools.product(
+            ((1, 4, 6), (1, 4, 7)), (("app", update_file("app", 1, key=2), "key id", "finish"),
+                                     ("app", update_file("app", 0), "slot", "finish"),
+                                     ("weights", update_file("weights", key=2), "key id", "finish"),
+                                     ("weights", update_file("weights", key=2), "key id", "abort"))):
+        one = One(firmware=firmware)
+        newer = firmware >= (1, 4, 7)
         answers = []
         one.client = SimpleNamespace(notified={P.UPDATE_CONTROL: lambda _sender, data: answers.append(bytes(data))})
 
@@ -719,11 +724,12 @@ async def test_a_file_refused_at_its_first_32_bytes_is_answered_as_the_device_an
         one._data(file[One.CHUNK:2 * One.CHUNK])
         assert one.model_stopped is (target == "weights"), (target, one.model_stopped)
         checked = await ask(P.encode_update_op("query"))
-        assert checked == bytes([P.UPDATE_OPS["query"], 0]) + struct.pack("<BII", 3, 32, zlib.crc32(first)), checked
+        crc = zlib.crc32(first[:32] if newer else first)
+        assert checked == bytes([P.UPDATE_OPS["query"], 0]) + struct.pack("<BII", 3, 32, crc), (firmware, checked)
         ended = await ask(P.encode_update_op(end))
         code = {v: k for k, v in P.VERIFY_RESULTS.items()}[verdict]
-        assert ended == (bytes([P.UPDATE_OPS["finish"], 4, code]) if end == "finish"
-                         else bytes([P.UPDATE_OPS["abort"], 0])), (target, verdict, end, ended)
+        assert ended == (bytes([P.UPDATE_OPS["finish"], 6 if newer else 4, code]) if end == "finish"
+                         else bytes([P.UPDATE_OPS["abort"], 0])), (firmware, target, verdict, end, ended)
         assert not one.model_stopped and one.model_works, (target, end, one.model_stopped, one.model_works)
 
 
@@ -1035,6 +1041,136 @@ async def test_an_unfinished_backup_is_noted_and_finished_by_its_own_press():
 
 
 @update_test
+async def test_a_note_the_device_contradicts_is_dropped():
+    """A note the device contradicts is dropped (protocol 1.4, section 34).
+    A device on firmware 1.4.7 that connects with no update of it running,
+    with a note that its backup copy does not hold 1.4.7 yet, is asked for
+    its boot information once. Where the copy it does not run ran,
+    confirmed itself and holds 1.4.7, the note is removed and the section
+    reads up to date. Where that copy holds the older firmware, or the
+    device does not answer or refuses, the note stays and the section
+    reads the update not finished, with Finish the update. A device on
+    1.4.6 with a note keeps it and is sent what it is sent with none, and
+    a device with no note is not asked of its copies and never called
+    unfinished from them."""
+    def note(one, firmware):
+        hub.NOTES.write_text(json.dumps({one.device_id: {"firmware": firmware, "backup": "unfinished"}}))
+
+    def noted(one) -> bool:
+        return hub.NOTES.exists() and one.device_id in json.loads(hub.NOTES.read_text())
+
+    def boots(one) -> int:
+        return _ops(one).count("get_boot_info")
+
+    def older() -> One:
+        one = One(firmware=(1, 4, 7))
+        one.copies[1]["version"] = (1, 4, 6)
+        return one
+
+    one = One(firmware=(1, 4, 7))
+    async with Room(one) as r:
+        r.release("1.4.7")
+        note(one, "1.4.7")
+        await r.connect()
+        panel = _panel(r)
+        assert not noted(one) and boots(one) == 1, (hub.NOTES.exists() and hub.NOTES.read_text(), boots(one))
+        assert r.update()["firmware"] == "current" and r.update()["unfinished"] is False, r.update()
+        assert panel["now"] == say("lines", "firmware.current", to="1.4.7") and panel["app_hidden"], panel
+    for setting, value in ((None, None), ("silent", {"get_boot_info"}), ("refuses", {"get_boot_info"})):
+        one = older() if setting is None else One(firmware=(1, 4, 7))
+        if setting is not None:
+            setattr(one, setting, value)
+        async with Room(one) as r:
+            r.release("1.4.7")
+            note(one, "1.4.7")
+            await r.connect()
+            panel = _panel(r)
+            assert noted(one) and boots(one) == 1, (setting, hub.NOTES.exists() and hub.NOTES.read_text(), boots(one))
+            assert r.update()["firmware"] == "unfinished", (setting, r.update())
+            assert panel["now"] == say("lines", "firmware.unfinished", to="1.4.7") and not panel["app_hidden"] \
+                and panel["app_text"] == say("buttons", "finish"), (setting, panel)
+    sent = []
+    for with_note in (False, True):
+        one = One(firmware=(1, 4, 6))
+        async with Room(one) as r:
+            r.release("1.4.7")
+            if with_note:
+                note(one, "1.4.6")
+            await r.connect()
+            sent.append([w for w in _ops(one) if w != "time_sync"])
+            if with_note:
+                assert noted(one) and r.update()["unfinished"] is True and boots(one) == 0, (r.update(), boots(one))
+    assert sent[0] == sent[1], sent
+    one = older()
+    async with Room(one) as r:
+        r.release("1.4.7")
+        await r.connect()
+        assert boots(one) == 0 and r.update()["firmware"] == "current" and r.update()["unfinished"] is False \
+            and not hub.NOTES.exists(), (boots(one), r.update())
+
+
+@update_test
+async def test_the_stand_in_says_of_the_copy_it_does_not_run_what_section_34_says():
+    """The stand-in on firmware 1.4.7 answers its boot information as
+    section 34 says, through an update: before it, the copy it does not run
+    ran and confirmed itself holding the firmware it runs; from the first
+    byte an update writes to that copy until the device next starts, being
+    written, with 0.0.0; after each restart the copy it left, which ran and
+    confirmed itself, with what that copy holds. A copy it gave up on its
+    trial is refused, with the version it holds, at that start and at the
+    next, and a copy an update wrote part of and never put in force holds
+    no image it would start, with 0.0.0, once the device next starts."""
+    from intomind import protocol as P
+
+    def other(one) -> tuple:
+        b = P.decode_boot_info(one.boot_bytes())
+        return (b.other_state, b.other_version)
+
+    async def starts_again(one):
+        count = one.count
+        one.switch_off_and_on()
+        loop = asyncio.get_running_loop()
+        end = loop.time() + 5
+        while not (one.on and one.count > count):
+            assert loop.time() < end, "it did not start again"
+            await asyncio.sleep(0.005)
+
+    one = One(firmware=(1, 4, 7))
+    async with Room(one) as r:
+        r.release("1.4.8")
+        await r.connect()
+        trail = [other(one)]
+
+        async def sample():
+            while True:
+                if other(one) != trail[-1]:
+                    trail.append(other(one))
+                await asyncio.sleep(0.001)
+        sampler = asyncio.create_task(sample())
+        await r.press()
+        done = await r.ended()
+        sampler.cancel()
+        assert done["said"] == say("done", "firmware", to="1.4.8"), done
+        assert trail == [(3, "1.4.7"), (5, "0.0.0"), (3, "1.4.7"), (5, "0.0.0"), (3, "1.4.8")], trail
+    one = One(firmware=(1, 4, 7))
+    async with Room(one) as r:
+        r.release("1.4.8")
+        await r.connect()
+        one.new_copy_crashes = True
+        await r.press()
+        back = await r.ended()
+        at_back = other(one)
+        await starts_again(one)
+        assert back["said"] == say("stops", "back.first", to="1.4.8", was="1.4.7"), back
+        assert at_back == (4, "1.4.8") and other(one) == (4, "1.4.8"), (at_back, other(one))
+    one = One(firmware=(1, 4, 7))
+    one.hold("app", update_file("app", 1, (1, 4, 8)), 5000)
+    holding = other(one)
+    await starts_again(one)
+    assert holding == (5, "0.0.0") and other(one) == (0, "0.0.0"), (holding, other(one))
+
+
+@update_test
 async def test_everything_is_held_while_an_update_runs():
     """While the update runs every request to
     the device is refused with holds.other and none reaches it: what does
@@ -1173,6 +1309,76 @@ async def test_the_model_by_its_name_changed_and_installed():
         assert (await r.ended())["said"] == say("done", "model", model=MODEL_NAME)
         assert one.starts[s0] >= held, (held, one.starts)
         assert one.model_works and one.model == MODEL_ID
+
+
+async def _model_tab(r) -> bool:
+    """Whether the page, rendered from the program's status and its answer
+    about the model, shows the Model tab of the device."""
+    status = json.loads(json.dumps(r.program.status(), default=str))
+    out = render_page({"scenario": "operations", "statuses": [status], "press": [],
+                       "routes": {**PAGE_ROUTES, "/api/model": await r.unit().model()}})
+    return not out["model_col_hidden"]
+
+
+@update_test
+async def test_the_model_tab_shows_only_while_the_device_s_model_runs():
+    """The Model tab shows only while the device's model runs, as the
+    program last read it. A device on firmware 1.4.7 whose model does not
+    run claims the model and says it has no weights (protocol 1.4, section
+    33), and has no Model tab, as a device on firmware 1.4.6 in that state,
+    which claims no model, has none. Once Install has put the model on it,
+    the tab shows."""
+    for firmware in ((1, 4, 6), (1, 4, 7)):
+        one = One(firmware=firmware, model=None)
+        async with Room(one) as r:
+            await r.connect()
+            assert r.update()["installed"]["model_runs"] is False, r.update()
+            assert not await _model_tab(r), firmware
+            if firmware < (1, 4, 7):
+                continue
+            await r.press(what="model")
+            assert (await r.ended())["said"] == say("done", "model", model=MODEL_NAME)
+            assert r.update()["installed"]["model_runs"] is True, r.update()
+            assert await _model_tab(r)
+
+
+@update_test
+async def test_a_synthetic_stream_that_cannot_start_after_a_stopped_model_update_is_said():
+    """From firmware 1.4.7 the generator behind the synthetic signal is
+    installed with the model (protocol 1.4, section 32.3). A model change
+    that stops after the device wrote to its weights leaves the model not
+    running, and the stop says recording and streaming from the electrodes
+    work as before. The synthetic stream that ran at the press then cannot
+    start again: the device's refusal is said as a stream that cannot
+    start is said when a device connects, in words, and choosing the
+    synthetic signal again is refused in the same words."""
+    from intomind import protocol as P
+    one = One(firmware=(1, 4, 7), model="aaaaaaaaaaaaaaaa")
+    one.synthetic = True
+    async with Room(one) as r:
+        await r.connect()
+        assert await r.unit().configure(dict(signal_source="synthetic")) == dict(signal_source="synthetic")
+        assert one.mode == P.MODES["synthetic"] and one.streaming and r.unit().live
+        r.release(**{"model/mu-171k/weights.imup": update_file("weights", damaged=True)})
+        e0 = len(r.program.emitted)
+        await r.press(what="model")
+        done = await r.ended()
+        assert done["said"] == say("stops", "model.broken", model=MODEL_NAME, reason=say("reasons", "verify.hash")) \
+            and "Recording and streaming from the electrodes work as before." in done["said"], done
+        # The update is marked ended before the program says that the stream
+        # could not start again, so the note is waited for.
+        said = lambda: [m["text"] for m in r.program.emitted[e0:]
+                        if m.get("type") == "note" and m.get("device") == one.device_id]
+        await r.until(lambda: bool(said()))
+        notes = said()
+        assert notes == [f"could not start the device's stream: {hub.NO_SYNTHETIC_WITHOUT_MODEL}"], notes
+        assert not one.streaming and r.update()["installed"]["model_runs"] is False
+        try:
+            await r.unit().configure(dict(signal_source="synthetic"))
+        except RuntimeError as e:
+            assert str(e) == hub.NO_SYNTHETIC_WITHOUT_MODEL, e
+        else:
+            raise AssertionError("the synthetic signal was set on a device whose model does not run")
 
 
 @update_test

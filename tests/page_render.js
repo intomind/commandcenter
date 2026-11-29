@@ -687,6 +687,7 @@ async function main() {
       bias_hidden: !!pick('#biasBox').hidden, catalog_hidden: !!pick('#catalogBox').hidden };
     out.pin = { hidden: !!pick('#pinBox').hidden, now: pick('#pinNow').innerHTML, options: pick('#pinSel').innerHTML,
       chain_hidden: !!pick('#pinChain').hidden };
+    out.model_col_hidden = !!pick('#modelCol').hidden;
     out.model = describe(pick('#modelBody'));
     // The heads from the update site, beside a head file of your own: the
     // line over them, and each by its name, what it gives, and whether its
@@ -737,6 +738,36 @@ async function main() {
         pick('#headSelect').checked = true;
         await press(p, () => pick('#headUpload').onclick());
         out.head_box = headBox();
+      }
+      else if (p.startsWith('apply:')) {
+        // The settings' boxes as a browser builds them from what the page
+        // drew: each a select with the options its markup gives, the one
+        // marked selected its default, and its value that option's, or
+        // where none is marked the first it may show, until a person picks
+        // another, by its value, as the JSON after `apply:` names them.
+        // Then Apply, and what it sent and said.
+        const plain = t => t.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[e]);
+        const picks = JSON.parse(p.slice(6)), boxes = [];
+        for (const [, name, inner] of pick('#devcfg').innerHTML.matchAll(/<select data-k="([^"]*)">(.*?)<\/select>/gs)) {
+          const options = [...inner.matchAll(/<option([^>]*)>([^<]*)<\/option>/g)].map(([, attrs]) => {
+            const rest = attrs.replace(/value="[^"]*"/, '');
+            return { value: plain((/value="([^"]*)"/.exec(attrs) || [null, ''])[1]),
+              defaultSelected: /\bselected\b/.test(rest), disabled: /\bdisabled\b/.test(rest) };
+          });
+          const drawn = options.find(o => o.defaultSelected) || options.find(o => !o.disabled) || { value: '' };
+          const want = picks[plain(name)];
+          if (want !== undefined && !options.some(o => o.value === String(want))) throw new Error(`the box for ${name} offers no ${JSON.stringify(want)}`);
+          boxes.push({ tagName: 'SELECT', dataset: { k: plain(name) }, options, value: want === undefined ? drawn.value : String(want) });
+        }
+        const logged = pick('#log').childNodes.length, noticed = pick('#notices').childNodes.length;
+        sandbox.document.querySelectorAll = s => (s === '#devcfg select[data-k]' ? boxes : []);
+        await press(p, () => pick('#cfgApply').onclick());
+        sandbox.document.querySelectorAll = () => [];
+        out.apply = { boxes: boxes.map(b => [b.dataset.k, b.value]),
+          sent: out.presses[p].fetches.filter(c => c.url === '/api/config').map(c => JSON.parse(c.body)),
+          error: pick('#cfgErr').textContent,
+          logged: pick('#log').childNodes.slice(logged).filter(n => typeof n !== 'string').map(n => n.textContent),
+          notices: pick('#notices').childNodes.slice(noticed).map(n => n.textContent) };
       }
       else if (p === 'natural') { pick('#pinSel').value = 'natural'; await press(p, () => pick('#pinSel').onchange()); out.pin_after = pick('#pinNow').innerHTML; }
       else if (p === 'own') {

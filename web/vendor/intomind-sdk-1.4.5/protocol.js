@@ -229,6 +229,8 @@ export const OPCODES = {
     set_name: 0x48,
     // New in 1.4.
     list_head_encoders: 0x8a,
+    // From firmware 1.4.7: the device answers, then ends the link from its own side.
+    disconnect: 0x54,
     soft_reset: 0xf0,
 };
 /** Opcode names by their number, the reverse of `OPCODES`. */
@@ -745,7 +747,7 @@ export const PACKET_SYNTHETIC = 0x04;
 /** The length of an EEG data packet's header, before the samples. */
 export const DATA_HEADER_LEN = 20;
 /** The single bit flags of an EEG data packet's flags byte. Mode occupies the other two, via `MODE_SHIFT` and `MODE_MASK`. */
-export const DATA_FLAGS = { discontinuity: 1 << 0, leadoff_active: 1 << 1, usb_present: 1 << 4 };
+export const DATA_FLAGS = { discontinuity: 1 << 0, leadoff_active: 1 << 1, usb_present: 1 << 4, leadoff_judged: 1 << 5 };
 /** Where the mode bits sit in an EEG data packet's flags byte. */
 export const MODE_SHIFT = 2;
 /** The mode bits of an EEG data packet's flags byte, before shifting. */
@@ -785,6 +787,7 @@ export function decodePacket(data, channels) {
         packetType,
         discontinuity: (flags & DATA_FLAGS.discontinuity) !== 0,
         leadoffActive: (flags & DATA_FLAGS.leadoff_active) !== 0,
+        leadoffJudged: (flags & DATA_FLAGS.leadoff_judged) !== 0,
         mode,
         modeName: MODE_BY_CODE[mode] ?? `mode ${mode}`,
         usbPresent: (flags & DATA_FLAGS.usb_present) !== 0,
@@ -821,6 +824,7 @@ export function encodePacket(p) {
     out[1] =
         (p.discontinuity ? DATA_FLAGS.discontinuity : 0) |
             (p.leadoffActive ? DATA_FLAGS.leadoff_active : 0) |
+            (p.leadoffJudged ? DATA_FLAGS.leadoff_judged : 0) |
             (((p.mode ?? 0) << MODE_SHIFT) & MODE_MASK) |
             (p.usbPresent ? DATA_FLAGS.usb_present : 0);
     v.setUint16(2, p.samplesLostBefore ?? 0, true);
@@ -955,11 +959,28 @@ export function encodeBattery(b) {
     out[3] = b.chargerState;
     return out;
 }
-/** GET_BOOT_INFO's answer, as the device sends it. */
+/**
+ * What a device says of the application copy it is not running, in words,
+ * by its `other_state` code (1.4, from firmware 1.4.7). 0 to 4 are what its
+ * boot record said of that copy when the device last started; 5 stands from
+ * the first byte an update writes to the copy until the device next starts.
+ */
+const OTHER_COPY_STATES = {
+    0: "none",
+    1: "waiting",
+    2: "trial",
+    3: "confirmed",
+    4: "refused",
+    5: "being written",
+};
+/** The length of GET_BOOT_INFO's answer from firmware 1.4.7: the eight bytes of 1.0 and four for the copy not running. */
+const BOOT_INFO_LEN = 12;
+/** GET_BOOT_INFO's answer, as the device sends it: eight bytes, or twelve from firmware 1.4.7. */
 export function decodeBootInfo(payload) {
     if (payload.length < 8)
         throw new Truncated("boot information is eight bytes");
     const reason = payload[1];
+    const other = payload.length >= BOOT_INFO_LEN ? payload[8] : null;
     return {
         activeSlot: payload[0],
         bootReason: reason,
@@ -967,15 +988,33 @@ export function decodeBootInfo(payload) {
         slotState: payload[2],
         confirmed: payload[2] === 1,
         bootCount: view(payload).getUint32(4, true),
+        otherState: other,
+        otherStateName: other === null ? null : OTHER_COPY_STATES[other] ?? `state ${other}`,
+        otherVersion: other === null ? null : `${payload[9]}.${payload[10]}.${payload[11]}`,
     };
 }
-/** GET_BOOT_INFO's answer, as the device sends it. */
+/**
+ * GET_BOOT_INFO's answer, as the device sends it: eight bytes, and twelve
+ * when `otherState` is given, as a device with firmware 1.4.7 or later
+ * answers. `otherVersion` is three numbers with dots, "0.0.0" when left out.
+ */
 export function encodeBootInfo(b) {
-    const out = new Uint8Array(8);
+    const other = b.otherState ?? null;
+    const out = new Uint8Array(other === null ? 8 : BOOT_INFO_LEN);
     out[0] = b.activeSlot;
     out[1] = b.bootReason;
     out[2] = b.slotState;
     view(out).setUint32(4, b.bootCount, true);
+    if (other !== null) {
+        const parts = /^(\d+)\.(\d+)\.(\d+)$/.exec(b.otherVersion ?? "0.0.0");
+        if (parts === null || parts.slice(1).some((n) => Number(n) > 0xff)) {
+            throw new Invalid(`the version of the copy not running is three numbers from 0 to 255 with dots, not ${JSON.stringify(b.otherVersion)}`);
+        }
+        out[8] = other & 0xff;
+        out[9] = Number(parts[1]);
+        out[10] = Number(parts[2]);
+        out[11] = Number(parts[3]);
+    }
     return out;
 }
 /** A head slot's state, in words, by its `state` code. */

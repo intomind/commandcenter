@@ -543,8 +543,8 @@ A device is found by the hardware version the library gives for it, such as
 <code>1.1.7</code>, under the first entry whose <code>hardware</code> holds
 it. Its folder holds <code>latest.json</code>, the newest firmware for that
 device and the model it runs, by its name and its id:
-<code>{"firmware": "1.4.6", "model": {"name": "Mu 171K", "id": "e2f9b60f411f0e73"}}</code>.
-The firmware is in the folder of its version, <code>one/fw/1-4-6/app-a.imup</code>
+<code>{"firmware": "1.4.7", "model": {"name": "Mu 171K", "id": "e2f9b60f411f0e73"}}</code>.
+The firmware is in the folder of its version, <code>one/fw/1-4-7/app-a.imup</code>
 and <code>app-b.imup</code>, one for each of the device's copies, and the
 model in the folder of its name in lowercase with each space a hyphen,
 <code>model/mu-171k/weights.imup</code>. A model's id is the encoder id the
@@ -670,7 +670,11 @@ information with a 3 second wait when it does not, connects the device again
 by itself for up to a minute, and judges the pass by the copy the device runs
 and whether that copy is confirmed. The first of two passes writes the note as
 it asks the device to start the new copy, and the end of the second, or of the
-one pass of Finish, clears it. When the stream ran at the press it starts again at the
+one pass of Finish, clears it. A device on firmware 1.4.7 or later that
+connects with no update of it running, with a note for the firmware it runs,
+is asked for its boot information once, and the note is removed when the
+device says the copy it does not run ran, confirmed itself and holds that
+firmware. When the stream ran at the press it starts again at the
 end. The program never builds, signs or reads a file past its envelope.</p>
 <p>From the press to the end, every other route about that device answers 409
 with <code>{name} is taking an update. Wait until it ends.</code>, and the
@@ -681,7 +685,7 @@ that fails while the device restarts says nothing. <code>POST /api/disconnect</c
 ends the update with nothing more sent. A link that drops during the update
 is the update's, and no drop is said. The program keeps its note per device in
 <code>~/.local/share/intomind/updates.json</code>, as
-<code>{"0011223344556677": {"firmware": "1.4.6", "backup": "unfinished"}}</code>,
+<code>{"0011223344556677": {"firmware": "1.4.7", "backup": "unfinished"}}</code>,
 and the page alone keeps the same under <code>ncc.updates</code> in the
 browser's storage. Every sentence an update shows is one of
 <code>tests/update-words.json</code>, which the program's
@@ -705,7 +709,7 @@ the same form inside the notice, with no text box. Nothing is sent before
 at <code>/report</code> under <code>FEEDBACK_SOURCE</code>,
 <code>https://feedback.intomind.com</code>, with no cookie and no
 referrer:</p>
-<pre><code>{"id": "K7Q2-9FXD-3MHT", "kind": "issue", "text": "...", "app": "page", "version": "1.4.4",
+<pre><code>{"id": "K7Q2-9FXD-3MHT", "kind": "issue", "text": "...", "app": "page", "version": "1.4.5",
  "system": {"os": "Windows", "browser": "Chrome 142"},
  "device": {"product": "IntoMind One", "hardware": "1.1.7", "firmware": "1.4.6", "model": "Mu 171K"}}</code></pre>
 <p><code>id</code> is made for each report from the browser's secure random
@@ -740,7 +744,7 @@ works:</p>
 
 <h3 id="own-update">The Command Center's own update</h3>
 <p>The program's version is <code>COMMAND_CENTER_VERSION</code>, one line of
-<code>hub.py</code> written as <code>COMMAND_CENTER_VERSION = "1.4.4"</code>,
+<code>hub.py</code> written as <code>COMMAND_CENTER_VERSION = "1.4.5"</code>,
 the same as the page's constant, which a test holds equal. The program reads
 <code>commandcenter/latest.json</code> under <code>UPDATE_SOURCE</code> when it
 starts, and again when a page opens its WebSocket and its last look is more

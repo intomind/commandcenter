@@ -36,7 +36,7 @@ if (BEGIN < 0 || END < 0) throw new Error('the page has no browser link between 
 const scratch = mkdtempSync(join(tmpdir(), 'cc-browser-link-'));
 const module = join(scratch, 'link.mjs');
 writeFileSync(module, PAGE.slice(BEGIN, END) + '\nexport { makeBrowserLink };\n');
-const VENDOR = pathToFileURL(join(HERE, '..', 'web', 'vendor', 'intomind-sdk-1.4.4', 'index.js')).href;
+const VENDOR = pathToFileURL(join(HERE, '..', 'web', 'vendor', 'intomind-sdk-1.4.5', 'index.js')).href;
 /* A file of the person's own imports the package by its name. The page's
    import map resolves that to the copy the page carries, and here a resolve
    hook does, to the same file, so the file's module is the page's. */
@@ -45,9 +45,9 @@ register('data:text/javascript,' + encodeURIComponent(
   + 'export function resolve(s,c,n){return s==="@intomind/sdk"?{url:sdk,shortCircuit:true}:n(s,c)}'), { data: VENDOR });
 const { makeBrowserLink } = await import(pathToFileURL(module));
 const pkg = await import(VENDOR);
-const { crc32, sha256 } = await import(pathToFileURL(join(HERE, '..', 'web', 'vendor', 'intomind-sdk-1.4.4', 'digest.js')));
-const npy = await import(pathToFileURL(join(HERE, '..', 'web', 'vendor', 'intomind-sdk-1.4.4', 'capture', 'npy.js')));
-const zip = await import(pathToFileURL(join(HERE, '..', 'web', 'vendor', 'intomind-sdk-1.4.4', 'capture', 'zip.js')));
+const { crc32, sha256 } = await import(pathToFileURL(join(HERE, '..', 'web', 'vendor', 'intomind-sdk-1.4.5', 'digest.js')));
+const npy = await import(pathToFileURL(join(HERE, '..', 'web', 'vendor', 'intomind-sdk-1.4.5', 'capture', 'npy.js')));
+const zip = await import(pathToFileURL(join(HERE, '..', 'web', 'vendor', 'intomind-sdk-1.4.5', 'capture', 'zip.js')));
 const P = pkg.protocol;
 
 let passed = 0, failed = 0;
@@ -201,9 +201,26 @@ function standIn({ id = 'stand-in-1', hw = 'a0a1a2a3a4a5a6a7', name = "Ada's Blu
     // Samples sent since its stream last started, and every sample it sent
     // while detecting lead-off.
     sinceStart: 0, detected: 0,
-    // A promise the next read of its status waits on, as a check sets it,
-    // taken away as that read comes.
-    statusHeld: null,
+    // Turns of its detection current that fail, as a check sets them: each
+    // starts the block of its first judgment of a stream over, as a lost
+    // sample does, which a host cannot see. And whether its stream has had
+    // a judgment.
+    failedTurns: 0, judged: false,
+    // Whether its Device Info claims its model ready, as composed when it
+    // last started, whether a weights transfer has written to the weights
+    // since then, and whether an update has written to the copy it does
+    // not run since then.
+    ready: true, weightsWritten: false, otherWritten: false,
+    // How many links it ended from its own side.
+    ends: 0,
+    // What its boot record says of the copy it does not run, as it found
+    // that copy when it last started (protocol 1.4, section 34): 3, ran and
+    // confirmed itself, until a start finds otherwise.
+    otherState: 3,
+    // A promise the next read of its status waits on, and one the next
+    // read of its Device Info waits on, as a check sets them, each taken
+    // away as that read comes.
+    statusHeld: null, infoHeld: null,
   };
   const chars = new Map();
   for (const u of [P.CONTROL, P.CONTROL_RESPONSE, P.EEG_DATA, P.STATUS, P.PREDICTIONS, P.EMBEDDINGS, P.UPDATE_CONTROL, P.UPDATE_DATA])
@@ -211,12 +228,15 @@ function standIn({ id = 'stand-in-1', hw = 'a0a1a2a3a4a5a6a7', name = "Ada's Blu
   // The device's own identity in its info, so two stand-ins are two devices,
   // its firmware's patch number, and the bias it claims when it drives one.
   // Without a working model, firmware up to 1.4.6 claims none, and 1.4.7
-  // claims it and says it has no weights.
+  // claims it, and none of what it serves, and says it has no weights
+  // (protocol 1.4, section 33).
   const version = () => s.copies[s.boot.activeSlot].version;
-  const claimsModel = () => s.modelWorks || version()[2] >= 7;
-  const MODEL_BITS = P.CAPABILITIES.model | P.CAPABILITIES.model_ready | P.CAPABILITIES.heads | P.CAPABILITIES.embeddings
+  const from147 = () => version()[2] >= 7;
+  const claimsModel = () => s.modelWorks || from147();
+  const SERVED_BITS = P.CAPABILITIES.model_ready | P.CAPABILITIES.heads | P.CAPABILITIES.embeddings
     | P.CAPABILITIES.model_cadence;
-  const capsHex = () => { const c = (bias ? 0xffed : 0xf7ed) & (s.claimed ? 0xffff : ~MODEL_BITS);
+  const MODEL_BITS = P.CAPABILITIES.model | SERVED_BITS;
+  const capsHex = () => { const c = (bias ? 0xffed : 0xf7ed) & (!s.claimed ? ~MODEL_BITS : s.ready ? 0xffff : ~SERVED_BITS);
     return (c & 0xff).toString(16).padStart(2, '0') + (c >> 8).toString(16).padStart(2, '0'); };
   const info = () => {
     const whole = P.fromHex(ONE.slice(0, 8) + version()[2].toString(16).padStart(2, '0') + ONE.slice(10, 30)
@@ -240,19 +260,59 @@ function standIn({ id = 'stand-in-1', hw = 'a0a1a2a3a4a5a6a7', name = "Ada's Blu
   const IDLE_ONLY = new Set(['set_gain', 'set_rate', 'set_mode', 'set_leadoff', 'set_pipeline',
     'clear_pipeline', 'restore_pipeline_default', 'get_converter_registers', 'remove_head', 'set_bias']);
   const ops = { writes: [], updates: [] };
+  /* The status firmware 1.4.7 refuses a request with that every firmware
+     before it took, or 0. Synthetic mode and lead-off detection refuse each
+     other (protocol 1.4, section 32.2). The synthetic signal refuses a
+     weights transfer under way, and a model such a transfer left not
+     running (32.3). A device whose model does not run refuses every model
+     request but GET_MODEL_INFO, and SET_EMBEDDINGS with a form other than
+     off (33). */
+  const MODEL_ASKS = new Set(['set_predictions', 'select_head', 'list_heads', 'list_head_encoders', 'remove_head',
+    'set_model_interval', 'get_model_interval', 'set_prediction_input', 'get_prediction_input']);
+  const weightsComing = () => !!s.update && s.update.target === 'weights' && s.update.state === 'receiving';
+  function refusedFrom147(name, arg) {
+    if (!from147()) return 0;
+    const noModel = !s.modelWorks && !s.modelStopped;
+    if (name === 'set_mode' && arg === 3) {
+      if (s.leadoff || (weightsComing() && s.mode !== 3)) return 3;
+      if (s.weightsWritten && noModel) return 2;
+    }
+    if (name === 'set_leadoff' && arg && s.mode === 3) return 3;
+    if (name === 'start_stream' && s.mode === 3) {
+      if (weightsComing()) return 3;
+      if (s.weightsWritten && noModel) return 2;
+    }
+    if (noModel && (MODEL_ASKS.has(name) || (name === 'set_embeddings' && arg !== 0))) return 2;
+    return 0;
+  }
+  /* What its boot information says of the copy it does not run, from
+     firmware 1.4.7 (section 34): being written by an update since it
+     started, with 0.0.0, and otherwise what its boot record said of that
+     copy when it last started, with the version the copy holds, or 0.0.0
+     where it holds no image it would start. */
+  const otherCopy = () => s.otherWritten ? { otherState: 5, otherVersion: '0.0.0' }
+    : { otherState: s.otherState, otherVersion: s.otherState === 0 ? '0.0.0' : s.copies[1 - s.boot.activeSlot].version.join('.') };
+  // Its boot information, as it answers GET_BOOT_INFO now.
+  const bootAnswer = () => P.encodeBootInfo(from147() ? { ...s.boot, ...otherCopy() } : s.boot);
   control.onWrite = b => {
     const op = b[0], name = P.NAME_BY_OPCODE.get(op), arg = b[1];
     ops.writes.push(name);
     if (s.drops.has(name)) { drop(); return; }
     if (s.silent.has(name)) return;
-    let code = 0, payload = new Uint8Array(0);
+    let code = 0, payload = new Uint8Array(0), ends = false;
     if (s.refuses.has(name)) code = 2;
     else if (s.busy.has(name)) code = 3;
     else if (s.streaming && IDLE_ONLY.has(name)) code = 3;
+    else if (refusedFrom147(name, arg)) code = refusedFrom147(name, arg);
     else switch (name) {
-      case 'start_stream': if (s.usb && s.mode !== 3) code = 7; else { s.streaming = true; s.fresh = true; s.sinceStart = 0; } break;
+      // A stream starts its judgments of contact afresh, and from firmware
+      // 1.4.7 the synthetic stream opens at index 1 (section 31.1).
+      case 'start_stream': if (s.usb && s.mode !== 3) code = 7; else {
+        s.streaming = true; s.fresh = true; s.sinceStart = 0; s.judged = false;
+        if (from147() && s.mode === 3) s.index = 1;
+      } break;
       case 'stop_stream': s.streaming = false; break;
-      case 'reset_epoch': s.index = 0; break;
+      case 'reset_epoch': s.index = from147() && s.mode === 3 ? 1 : 0; break;
       case 'set_gain': s.gainCode = arg; break;
       case 'set_rate': s.rateCode = arg; break;
       case 'set_mode': s.mode = arg; break;
@@ -270,12 +330,15 @@ function standIn({ id = 'stand-in-1', hw = 'a0a1a2a3a4a5a6a7', name = "Ada's Blu
       case 'get_name': payload = P.encodeNameParts(s.name, s.adjective); break;
       case 'set_name': { const n = P.decodeNameParts(b.slice(1)); s.name = n.name; s.adjective = n.adjective; break; }
       // Without a working model, firmware up to 1.4.6 refuses the question,
-      // and 1.4.7 says it has no weights.
-      case 'get_model_info':
+      // and 1.4.7 says it has no weights. From 1.4.7 the encoder's id reads
+      // zero unless the model is ready (section 33).
+      case 'get_model_info': {
         if (!s.modelWorks && !s.modelStopped && version()[2] < 7) { code = 2; break; }
-        payload = P.encodeModelInfo({ modelState: s.modelStopped ? 3 : s.modelWorks ? 2 : 1, activeHead: s.active,
-          predictionsOn: s.predictions, encoderId: s.modelWorks ? s.model : '0000000000000000', weightsVersion: [1, 0, 0],
-          inputClasses: 1, tokensPerChannel: 0, passMs: 3000, intervalS: s.interval, generator: false }); break;
+        const state = s.modelStopped ? 3 : s.modelWorks ? 2 : 1;
+        payload = P.encodeModelInfo({ modelState: state, activeHead: s.active,
+          predictionsOn: s.predictions, encoderId: (from147() ? state === 2 : s.modelWorks) ? s.model : '0000000000000000',
+          weightsVersion: [1, 0, 0], inputClasses: 1, tokensPerChannel: 0, passMs: 3000, intervalS: s.interval, generator: false }); break;
+      }
       // Every slot it has, an empty one as empty.
       case 'list_heads': payload = P.encodeHeads(s.active, [0, 1, 2, 3, 4].map(k => s.heads.get(k)
         || { slot: k, state: 0, outDim: 0, headId: '0000000000000000', name: '' })); break;
@@ -288,8 +351,12 @@ function standIn({ id = 'stand-in-1', hw = 'a0a1a2a3a4a5a6a7', name = "Ada's Blu
       case 'get_converter_registers': payload = P.encodeConverterRegisters({ family: 1, first: 0,
         values: P.fromHex('3c96d1e00060606060e1e1e1e10000000000000000000000') }); break;
       case 'get_battery': payload = P.encodeBattery(s.battery); break;
-      case 'get_boot_info': payload = P.encodeBootInfo(s.boot); break;
+      case 'get_boot_info': payload = bootAnswer(); break;
       case 'clear_bonds': s.bonds++; break;
+      // From firmware 1.4.7 it answers, then ends the link from its own
+      // side, and refuses an argument (section 30). Before it the request
+      // is one it does not know.
+      case 'disconnect': if (!from147() || b.length > 1) code = 1; else { ends = true; s.ends++; } break;
       // The chain in effect for the model: the stream's, none, or its own.
       case 'get_prediction_input': payload = P.encodePredictionInput(s.input.source, s.input.source === 0 ? s.stages : s.input.stages); break;
       case 'set_prediction_input': s.input = { source: b[1], stages: P.decodeChain(b.slice(2)) }; break;
@@ -300,8 +367,9 @@ function standIn({ id = 'stand-in-1', hw = 'a0a1a2a3a4a5a6a7', name = "Ada's Blu
     restate();
     // The answer goes once the write that carried the request has
     // returned, as the device acknowledges the write before it handles the
-    // request and answers it.
+    // request and answers it, and a link it ends goes after its answer.
     setTimeout(() => response.notify(P.encodeResponse(op, code, payload)), 0);
+    if (ends) setTimeout(drop, 0);
   };
   /* The update service, as the device behaves. A transfer is START,
      writes of at most 244 bytes, each
@@ -320,7 +388,7 @@ function standIn({ id = 'stand-in-1', hw = 'a0a1a2a3a4a5a6a7', name = "Ada's Blu
   const modelEnds = t => {
     // A model transfer that ends with no verified FINISH: the model runs
     // again if nothing was written, and works no more if anything was.
-    if (t && t.target === 'weights' && s.modelStopped) { s.modelStopped = false; if (t.written) s.modelWorks = false; }
+    if (t && t.target === 'weights' && s.modelStopped) { s.modelStopped = false; if (t.written) { s.modelWorks = false; s.weightsWritten = true; } }
   };
   const envelope = t => {
     let e; try { e = P.decodeEnvelope(Uint8Array.from(t.held.slice(0, P.ENVELOPE_LEN))); } catch { return 'malformed'; }
@@ -353,13 +421,18 @@ function standIn({ id = 'stand-in-1', hw = 'a0a1a2a3a4a5a6a7', name = "Ada's Blu
     t.held.push(...b.slice(0, t.total - before));
     if (t.garbled && before <= GARBLED_AT && GARBLED_AT < t.held.length) t.held[GARBLED_AT] ^= 0xff;
     if (t.target === 'head') return;
+    if (t.target === 'app') s.otherWritten = true;
     if (before < P.ENVELOPE_LEN && t.held.length >= P.ENVELOPE_LEN) {
       const refusal = envelope(t);
-      // Refused at its first 32 bytes: the transfer has failed at 32, its
-      // checksum taken over the whole write that brought the 32nd byte, and
-      // every later write is dropped. A model stays stopped until FINISH,
-      // ABORT or a restart.
-      if (refusal) { t.crc = crc32(Uint8Array.from(t.held)); t.held.length = P.ENVELOPE_LEN; t.state = 'failed'; t.refusal = refusal; return; }
+      // Refused at its first 32 bytes: the transfer has failed at 32, and
+      // every later write is dropped. Its checksum is taken over those 32
+      // bytes from firmware 1.4.7, and over the whole write that brought the
+      // 32nd byte before it (section 29.3). A model stays stopped until
+      // FINISH, ABORT or a restart.
+      if (refusal) {
+        if (!from147()) t.crc = crc32(Uint8Array.from(t.held));
+        t.held.length = P.ENVELOPE_LEN; t.state = 'failed'; t.refusal = refusal; return;
+      }
     }
     const content = t.held.length - P.ENVELOPE_LEN;
     if (content > 0 && Math.floor(content / 4096) > t.flushed) { t.flushed++; if (t.target === 'weights') t.written = true; flash(); }
@@ -385,8 +458,11 @@ function standIn({ id = 'stand-in-1', hw = 'a0a1a2a3a4a5a6a7', name = "Ada's Blu
         s.garbles = Math.max(0, s.garbles - 1);
         if (r.targetName === 'weights') s.modelStopped = true;
       }
+      // From firmware 1.4.7 the largest write it takes is the smaller of
+      // its own and what the link carries, and before it its own whatever
+      // the link (section 29.2).
       const u = s.update, body = new Uint8Array(7), v = new DataView(body.buffer);
-      body[0] = u.copy; v.setUint16(1, 244, true); v.setUint32(3, u.held.length, true);
+      body[0] = u.copy; v.setUint16(1, from147() && s.link ? Math.min(244, s.link.size - 3) : 244, true); v.setUint32(3, u.held.length, true);
       s.starts.push(u.held.length);
       return answer('start', 0, body);
     }
@@ -399,8 +475,9 @@ function standIn({ id = 'stand-in-1', hw = 'a0a1a2a3a4a5a6a7', name = "Ada's Blu
       if (!t || (t.state !== 'receiving' && t.state !== 'complete')) {
         // With no transfer under way it answers no transfer, with its
         // verdict on one that failed, and a model's transfer that failed
-        // ends there.
-        if (t && t.state === 'failed' && t.refusal) { modelEnds(t); return answer('finish', 4, new Uint8Array([VERDICT[t.refusal]])); }
+        // ends there. From firmware 1.4.7 a transfer that failed answers
+        // verification failed, with the verdict (section 29.3).
+        if (t && t.state === 'failed' && t.refusal) { modelEnds(t); return answer('finish', from147() ? 6 : 4, new Uint8Array([VERDICT[t.refusal]])); }
         return answer('finish', 4);
       }
       // Asked again after it verified, it has no transfer under way: it
@@ -501,6 +578,11 @@ function standIn({ id = 'stand-in-1', hw = 'a0a1a2a3a4a5a6a7', name = "Ada's Blu
       s.statusHeld = null;
       return held.then(() => gate(kind, c, b, response));
     }
+    if (kind === 'read' && c.uuid === P.DEVICE_INFO && s.infoHeld) {
+      const held = s.infoHeld;
+      s.infoHeld = null;
+      return held.then(() => gate(kind, c, b, response));
+    }
     if (kind === 'write' && s.link && b.length > s.link.size - 3) {
       if (s.link.way === 'refuses')
         return Promise.reject(Object.assign(new Error('GATT operation failed for unknown reason.'), { name: 'NotSupportedError' }));
@@ -566,19 +648,25 @@ function standIn({ id = 'stand-in-1', hw = 'a0a1a2a3a4a5a6a7', name = "Ada's Blu
     const boot = s.boot;
     let { activeSlot, bootReason, slotState } = boot;
     const hardware = { 'power on': 0, software: 2, watchdog: 3 }[why] ?? 0;
-    if (s.marked !== null && !s.ignoresMark) { activeSlot = s.marked; s.marked = null; slotState = 0; bootReason = 5; s.trialStarts = 1; }
+    // What its boot record says of the copy it does not run, as it finds
+    // it now: the copy it left for a marked one, which ran and confirmed
+    // itself, or was still on trial; a copy it gave up on its trial,
+    // refused; a copy an update wrote to and that it did not start, no
+    // image it would start; and otherwise as it was.
+    if (s.marked !== null && !s.ignoresMark) { s.otherState = slotState === 1 ? 3 : 2; activeSlot = s.marked; s.marked = null; slotState = 0; bootReason = 5; s.trialStarts = 1; }
     else if (slotState === 0) {
       s.trialStarts++;
-      if (s.trialStarts > 2) { activeSlot = 1 - activeSlot; slotState = 1; bootReason = 6; s.trialStarts = 0; }
+      if (s.trialStarts > 2) { activeSlot = 1 - activeSlot; slotState = 1; bootReason = 6; s.trialStarts = 0; s.otherState = 4; }
       else bootReason = hardware;
     } else { s.marked = null; bootReason = hardware; }
+    if (s.otherWritten && bootReason !== 5 && bootReason !== 6) s.otherState = 0;
     s.boot = { activeSlot, bootReason, slotState, bootCount: boot.bootCount + 1 };
     const t = s.update; s.update = null;
     if (t && t.state !== 'complete') modelEnds(t);
     if (s.modelStopped) { s.modelStopped = false; if (t && t.written) s.modelWorks = false; }
     if (s.newModel) { s.model = s.newModel; s.modelWorks = true; s.newModel = null; }
     s.streaming = false; s.active = 0; s.predictions = false; s.embeddings = 0;
-    s.claimed = claimsModel();
+    s.claimed = claimsModel(); s.ready = s.modelWorks; s.weightsWritten = false; s.otherWritten = false;
     chars.get(P.DEVICE_INFO).value = new DataView(info().buffer.slice(0));
     // A new copy that fails at every start restarts before any host can
     // connect, until the device gives it up.
@@ -611,7 +699,11 @@ function standIn({ id = 'stand-in-1', hw = 'a0a1a2a3a4a5a6a7', name = "Ada's Blu
   // The device says how it is every tenth of these, as a device's status does.
   // Detecting lead-off from firmware 1.4.6, it judges each electrode over
   // 0.512 s of samples, and every bit reads 0 until its first judgment of a
-  // stream, 0.512 s in or later, latched with a packet's last sample.
+  // stream, 0.512 s in or later, latched with a packet's last sample. It
+  // starts that first block over when it has to, for a reason of its own.
+  // From firmware 1.4.7 the bits hold its judgment from the first to the
+  // stream's end, and each packet says whether they are one in data flag
+  // bit 5 (section 28.3).
   // Plugged in, it ends the natural signal's stream with the packet that
   // says USB power appeared, as a device does, and refuses to start again
   // until the cable is out.
@@ -620,9 +712,13 @@ function standIn({ id = 'stand-in-1', hw = 'a0a1a2a3a4a5a6a7', name = "Ada's Blu
     if (connected && ++beat % 10 === 0) chars.get(P.STATUS).notify(statusBytes());
     if (!s.streaming || !connected) return;
     const rows = Array.from({ length: 18 }, (_, r) => [1000 + r, -2000 + r, 3000 - r, 400]);
-    const judging = version()[2] >= 6 && s.sinceStart + rows.length - 1 < Math.round(0.512 * P.RATE_BY_CODE[s.rateCode]);
+    let judging = version()[2] >= 6 && s.sinceStart + rows.length - 1 < Math.round(0.512 * P.RATE_BY_CODE[s.rateCode]);
+    if (s.leadoff && !judging && !s.judged && s.failedTurns > 0) { s.failedTurns--; s.sinceStart = 0; judging = true; }
+    const judged = s.leadoff && (!judging || (from147() && s.judged));
+    if (judged) s.judged = true;
     data.notify(P.encodePacket({ index: s.index, deviceTime: s.deviceTime, gainCode: reportedGainCode(), rateCode: s.rateCode,
-      counts: rows, discontinuity: s.fresh, leadoffActive: s.leadoff, mode: s.mode, loffStatp: s.leadoff && !judging ? s.loff : 0, usbPresent: s.usb }));
+      counts: rows, discontinuity: s.fresh, leadoffActive: s.leadoff, mode: s.mode, loffStatp: judged ? s.loff : 0, usbPresent: s.usb,
+      leadoffJudged: from147() && judged }));
     if (s.leadoff) s.detected += rows.length;
     s.fresh = false; s.index += 18; s.deviceTime += 36000n; s.sinceStart += rows.length;
     if (s.usb && s.mode !== 3) { s.streaming = false; restate(); }
@@ -653,9 +749,9 @@ function standIn({ id = 'stand-in-1', hw = 'a0a1a2a3a4a5a6a7', name = "Ada's Blu
     s.update = { target, slot: 0, total: file.length, id: P.toHex(sha256(file).subarray(0, 8)), held, state: 'receiving',
       refusal: null, verified: false, flushed: Math.floor(content / 4096), written: target === 'weights' && content >= 4096,
       copy: target === 'app' ? 1 - s.boot.activeSlot : 0, garbled: false };
-    if (target === 'weights') s.modelStopped = true;
+    if (target === 'weights') s.modelStopped = true; else s.otherWritten = true;
   }
-  return { s, device, server, ops, feeder, reach, heard, lost, duringTransfer, drop, restart, start, hold,
+  return { s, device, server, ops, feeder, reach, heard, lost, duringTransfer, drop, restart, start, hold, bootAnswer,
     switchOffAndOn() { restart('power on'); },
     // Whether every characteristic the page subscribed to is bound to an
     // object of the connection the device has now, so the page hears it.
@@ -757,6 +853,15 @@ function updatePanel(st) {
   const file = join(scratch, 'panel.json');
   writeFileSync(file, JSON.stringify({ scenario: 'operations', statuses: [st], routes: {}, press: [] }));
   return JSON.parse(execFileSync(process.execPath, [join(HERE, 'page_render.js'), file], { encoding: 'utf8' })).update;
+}
+/* The settings' Apply, pressed in the page's own renderer, at Advanced, on
+   a status this link sent, with the boxes a person changed, by value: the
+   boxes as drawn and changed, each body the page sent, and what it said. */
+function applyPress(st, picks) {
+  const file = join(scratch, 'apply.json');
+  writeFileSync(file, JSON.stringify({ scenario: 'operations', tier: 'advanced', statuses: [st], routes: {},
+    press: ['apply:' + JSON.stringify(picks)] }));
+  return JSON.parse(execFileSync(process.execPath, [join(HERE, 'page_render.js'), file], { encoding: 'utf8' })).apply;
 }
 
 /* For tests/test_training.py: each training file in the list TRAIN_FROM names,
@@ -1490,14 +1595,16 @@ try {
     /* As the firmware does it. A file whose first 32
        bytes the device refuses fails there: every later write is dropped,
        a progress check says the transfer failed at 32 bytes, with the
-       checksum over the whole write that brought the 32nd byte, and FINISH
-       answers no transfer with the device's verdict. A model's transfer
-       refused so leaves the model stopped until that FINISH, or an ABORT,
-       after which it runs again, since nothing was written. */
-    for (const [target, file, verdict, end] of [['app', updateFile('app', 1, { key: 2 }), 'key id', 'finish'],
+       checksum over the whole write that brought the 32nd byte on firmware
+       1.4.6 and over those 32 bytes from 1.4.7, and FINISH answers with the
+       device's verdict, no transfer on 1.4.6 and verification failed from
+       1.4.7. A model's transfer refused so leaves the model stopped until
+       that FINISH, or an ABORT, after which it runs again, since nothing
+       was written. */
+    for (const [patch, [target, file, verdict, end]] of [6, 7].flatMap(p => [['app', updateFile('app', 1, { key: 2 }), 'key id', 'finish'],
       ['app', updateFile('app', 0), 'slot', 'finish'], ['weights', updateFile('weights', null, { key: 2 }), 'key id', 'finish'],
-      ['weights', updateFile('weights', null, { key: 2 }), 'key id', 'abort']]) {
-      const sd = standIn({ id: 'refused-at-32', patch: 7 });
+      ['weights', updateFile('weights', null, { key: 2 }), 'key id', 'abort']].map(c => [p, c]))) {
+      const sd = standIn({ id: 'refused-at-32', patch });
       const service = await updateService(sd);
       const started = await service.ask(P.encodeUpdateStart(target, 0, file.length, sha256(file).subarray(0, 8)));
       const first = file.slice(0, 244);
@@ -1507,11 +1614,11 @@ try {
       const checked = await service.ask(P.encodeUpdateOp('query'));
       const ended = await service.ask(P.encodeUpdateOp(end));
       const state = new Uint8Array(9), v = new DataView(state.buffer);
-      state[0] = 3; v.setUint32(1, 32, true); v.setUint32(5, crc32(first), true);
-      check(`a ${target === 'app' ? 'firmware' : 'model'} file refused at its first 32 bytes for its ${verdict}, then ${end === 'finish' ? 'finished' : 'aborted'}, is answered as the firmware answers it: failed at 32 bytes with the checksum over the whole first write, ${end === 'finish' ? 'no transfer with the verdict at finish' : 'aborted'}, and a model stopped until then and running after`,
+      state[0] = 3; v.setUint32(1, 32, true); v.setUint32(5, crc32(patch >= 7 ? first.slice(0, 32) : first), true);
+      check(`a ${target === 'app' ? 'firmware' : 'model'} file refused at its first 32 bytes for its ${verdict} on firmware 1.4.${patch}, then ${end === 'finish' ? 'finished' : 'aborted'}, is answered as the firmware answers it: failed at 32 bytes with the checksum over ${patch >= 7 ? 'those 32 bytes' : 'the whole first write'}, ${end === 'finish' ? (patch >= 7 ? 'verification failed' : 'no transfer') + ' with the verdict at finish' : 'aborted'}, and a model stopped until then and running after`,
         started !== null && started.startsWith(P.toHex(Uint8Array.of(P.UPDATE_OPS.start, 0)))
         && checked === P.toHex(Uint8Array.of(P.UPDATE_OPS.query, 0, ...state))
-        && ended === P.toHex(end === 'finish' ? Uint8Array.of(P.UPDATE_OPS.finish, 4, verdictCode(verdict)) : Uint8Array.of(P.UPDATE_OPS.abort, 0))
+        && ended === P.toHex(end === 'finish' ? Uint8Array.of(P.UPDATE_OPS.finish, patch >= 7 ? 6 : 4, verdictCode(verdict)) : Uint8Array.of(P.UPDATE_OPS.abort, 0))
         && stopped === (target === 'weights') && !sd.s.modelStopped && sd.s.modelWorks,
         JSON.stringify([started, checked, ended, stopped, sd.s.modelStopped, sd.s.modelWorks]));
       clearInterval(sd.feeder); sd.server.disconnect();
@@ -1974,6 +2081,67 @@ try {
         stopped.said === say('stops', 'model.broken', { model: MU_NAME, reason: reason('link') }) && !g.sd.ops.updates.slice(n33).includes('abort')
         && resumed[0] >= heldNow && done.said === say('done', 'model', { model: MU_NAME }), JSON.stringify([stopped.said, resumed, heldNow, done.said]));
       await letGo(g);
+      /* The Model tab shows only while the device's model runs, as the
+         page last read it. A device on firmware 1.4.7 that started with no
+         working model claims the model, and none of what it serves, and
+         says it has no weights (protocol 1.4, section 33): it has no Model
+         tab. Once Install has put the model on it, the tab shows. */
+      {
+        const n = ++units, id = `upd-${n}`, hw = ('d' + n.toString(16)).padEnd(16, '0');
+        const sd = standIn({ id, hw, name: `Unit ${n}`, patch: 7 });
+        sd.s.modelWorks = false; sd.start('power on');
+        offered = sd.device; await linkU.choose(); offered = null;
+        const f = { id, hw, sd };
+        await until(`unit ${n} connects`, () => entryU(id) && entryU(id).connected && entryU(id).live);
+        await callU('/api/update/check', {});
+        const tab = async () => {
+          const file = join(scratch, 'model-tab.json');
+          writeFileSync(file, JSON.stringify({ scenario: 'operations', statuses: [{ ...lastU(), linked: [entryU(id)] }],
+            routes: { '/api/model': (await callU(`/api/model?device=${id}`)).body }, press: [] }));
+          return !JSON.parse(execFileSync(process.execPath, [join(HERE, 'page_render.js'), file], { encoding: 'utf8' })).model_col_hidden;
+        };
+        const claims = entryU(id).caps.claims, before = await tab();
+        await press(f, 'model');
+        const done = await ended(f);
+        await until('the stream is back after the install', () => entryU(id).live);
+        const after = await tab();
+        check('a device on firmware 1.4.7 that started with no working model claims the model and none of what it serves, has no Model tab, and once Install has put the model on it the tab shows',
+          claims.includes('model') && !claims.includes('model_ready') && !claims.includes('heads') && !claims.includes('embeddings')
+          && !claims.includes('model_cadence') && updOf(id).installed.model_runs === true && !before && after
+          && done.said === say('done', 'model', { model: MU_NAME }), JSON.stringify([claims, before, after, done.said]));
+        await letGo(f);
+      }
+      /* From firmware 1.4.7 the generator behind the synthetic signal is
+         installed with the model (section 32.3). A model change that stops
+         after the device wrote to its weights leaves the model not
+         running, and the stop says recording and streaming from the
+         electrodes work as before. The synthetic stream that ran at the
+         press cannot start again: the device's refusal is said as a stream
+         that cannot start is said when a device connects, in words, and
+         choosing the synthetic signal again is refused in the same words. */
+      {
+        const NO_GENERATOR = 'the generator behind the synthetic signal is installed with the model, and the model on the device '
+          + 'does not run. Install the model first';
+        const s7 = await unit({ patch: 7 });
+        const chosen = await callU('/api/config', { signal_source: 'synthetic', device: s7.id });
+        await until('the synthetic stream runs', () => entryU(s7.id).live && s7.sd.s.streaming && s7.sd.s.mode === 3);
+        release('1.4.6', { files: { 'model/mu-171k/weights.imup': updateFile('weights', null, { damaged: true }) } });
+        await callU('/api/update/check', {});
+        const m0 = msgsU.length;
+        await press(s7, 'model');
+        const broken = await ended(s7);
+        const noted = () => msgsU.slice(m0).filter(m => m.type === 'note' && m.device === s7.id).map(m => m.text);
+        await until('the stream that cannot start again is said', () => noted().length > 0, 3000);
+        const again = await callU('/api/config', { signal_source: 'synthetic', device: s7.id });
+        check('a model change that stops after the device wrote to its weights says recording and streaming from the electrodes work as before, the synthetic stream that cannot start again is said in words, and choosing the synthetic signal again is refused in them',
+          chosen.ok && broken.said === say('stops', 'model.broken', { model: MU_NAME, reason: reason('verify.hash') })
+          && broken.said.includes('Recording and streaming from the electrodes work as before.')
+          && JSON.stringify(noted()) === JSON.stringify([`could not start the device's stream: ${NO_GENERATOR}`])
+          && !s7.sd.s.streaming && updOf(s7.id).installed.model_runs === false && again.status === 409 && again.body === NO_GENERATOR,
+          JSON.stringify([broken.said, noted(), again, updOf(s7.id).installed]));
+        release('1.4.6');
+        await letGo(s7);
+      }
     }
     // An odd latest.json, and a site that cannot be read.
     {
@@ -2290,6 +2458,148 @@ try {
         before === 'other' && pressed.ok && !up.said && up.model === 'current' && u.sd.ops.updates.length === n0, JSON.stringify([before, pressed.status, up]));
       release('1.4.6');
       await letGo(u);
+    }
+    /* The settings' Apply sends what a person changed, a box whose value
+       is not the one the page drew it with, and nothing else, on firmware
+       1.4.6 and 1.4.7 alike. While contact detection is on the device
+       samples at gain 1 and says so (protocol 1.4, section 28.2), so the
+       page draws 1 in the gain box: contact detection turned on with Apply
+       and then off with Apply sends the device no gain, and leaves it at
+       the gain it had, 24. One box changed sends that one setting, and
+       Apply with nothing changed sends nothing and says nothing. */
+    for (const patch of [6, 7]) {
+      const u = await unit({ idle: true, patch });
+      const writes0 = u.sd.ops.writes.length, gainNow = () => P.GAIN_BY_CODE[u.sd.s.gainCode];
+      const apply = async picks => {
+        const a = applyPress({ ...lastU(), linked: [entryU(u.id)] }, picks);
+        for (const body of a.sent) await callU('/api/config', { ...body, device: u.id });
+        return { ...a, sent: a.sent.map(({ device, ...rest }) => rest), devices: a.sent.map(b => b.device) };
+      };
+      const before = entryU(u.id).actual.gain;
+      const on = await apply({ leadoff: 'true' });
+      const during = entryU(u.id).actual.gain;
+      const off = await apply({ leadoff: 'false' });
+      check(`on firmware 1.4.${patch}, contact detection turned on with the settings' Apply and then off with Apply sends contact detection alone each time, sends the device no gain, and leaves it at gain 24, where the page drew gain 1 while detection was on`,
+        before === 24 && during === 1 && JSON.stringify(on.sent) === '[{"leadoff":true}]' && JSON.stringify(off.sent) === '[{"leadoff":false}]'
+        && [...on.devices, ...off.devices].every(x => x === u.id) && !u.sd.ops.writes.slice(writes0).includes('set_gain')
+        && gainNow() === 24 && entryU(u.id).actual.gain === 24,
+        JSON.stringify([before, during, on, off, u.sd.ops.writes.slice(writes0).filter(o => o !== 'time_sync'), gainNow(), entryU(u.id).actual.gain]));
+      const one = await apply({ gain: '6' });
+      check(`on firmware 1.4.${patch}, one box changed with the settings' Apply sends that one setting`,
+        JSON.stringify(one.sent) === '[{"gain":6}]' && gainNow() === 6 && entryU(u.id).actual.gain === 6, JSON.stringify([one, gainNow()]));
+      const w0 = u.sd.ops.writes.length;
+      const none = await apply({});
+      check(`on firmware 1.4.${patch}, the settings' Apply with nothing changed sends nothing to the device and says nothing`,
+        none.boxes.length >= 4 && none.sent.length === 0 && none.error === '' && none.logged.length === 0 && none.notices.length === 0
+        && u.sd.ops.writes.slice(w0).every(o => o === 'time_sync'), JSON.stringify([none, u.sd.ops.writes.slice(w0)]));
+      await letGo(u);
+    }
+    /* A note the device contradicts is dropped (protocol 1.4, section 34).
+       A device on firmware 1.4.7 that connects with no update of it
+       running, with a note that its backup copy does not hold 1.4.7 yet,
+       is asked for its boot information once. Where the copy it does not
+       run ran, confirmed itself and holds 1.4.7, the note is removed and
+       the section reads up to date. Where that copy holds the older
+       firmware, or the device does not answer or refuses, the note stays
+       and the section reads the update not finished, with Finish the
+       update. A device on 1.4.6 with a note keeps it and is sent what it
+       is sent with none, and a device with no note is not asked of its
+       copies and never called unfinished from them. */
+    {
+      release('1.4.7');
+      const note = (hw, firmware) => STORE.set('ncc.updates', JSON.stringify({ [hw]: { firmware, backup: 'unfinished' } }));
+      const noted = hw => hw in JSON.parse(STORE.get('ncc.updates') || '{}');
+      const boots = u => u.sd.ops.writes.filter(o => o === 'get_boot_info').length;
+      const older = { copies: [{ version: [1, 4, 7], counter: 4 }, { version: [1, 4, 6], counter: 4 }] };
+      note('b1e1000000000000', '1.4.7');
+      const a = await unit({ patch: 7, hw: 'b1e1000000000000' });
+      const panelA = updatePanel(lastU());
+      check('a device on firmware 1.4.7 whose copy it does not run ran, confirmed itself and holds 1.4.7, with a note left over that it does not, is asked for its boot information once as it connects, the note is removed, and the section reads up to date with no firmware button',
+        !noted(a.hw) && boots(a) === 1 && updOf(a.id).firmware === 'current' && updOf(a.id).unfinished === false
+        && panelA.now === say('lines', 'firmware.current', { to: '1.4.7' }) && panelA.app_hidden,
+        JSON.stringify([STORE.get('ncc.updates'), boots(a), updOf(a.id), panelA]));
+      await letGo(a);
+      for (const [hw, s, what] of [['b2e1000000000000', older, 'whose copy it does not run holds 1.4.6'],
+        ['b3e1000000000000', { silent: new Set(['get_boot_info']) }, 'that does not answer for its boot information'],
+        ['b4e1000000000000', { refuses: new Set(['get_boot_info']) }, 'that refuses its boot information']]) {
+        note(hw, '1.4.7');
+        const u = await unit({ patch: 7, hw, s });
+        const panel = updatePanel(lastU());
+        check(`a device on firmware 1.4.7 ${what}, with a note that its backup copy does not hold 1.4.7, is asked once, keeps the note, and reads the update not finished with Finish the update`,
+          noted(hw) && boots(u) === 1 && updOf(u.id).firmware === 'unfinished' && panel.now === say('lines', 'firmware.unfinished', { to: '1.4.7' })
+          && panel.app_text === say('buttons', 'finish') && !panel.app_hidden, JSON.stringify([STORE.get('ncc.updates'), boots(u), updOf(u.id), panel]));
+        STORE.delete('ncc.updates');
+        u.sd.s.silent.clear(); u.sd.s.refuses.clear();
+        await letGo(u);
+      }
+      const without = await unit({ patch: 6, hw: 'b5e1000000000000' });
+      const today = without.sd.ops.writes.filter(o => o !== 'time_sync');
+      await letGo(without);
+      note('b6e1000000000000', '1.4.6');
+      const six = await unit({ patch: 6, hw: 'b6e1000000000000' });
+      const sent = six.sd.ops.writes.filter(o => o !== 'time_sync');
+      check('a device on firmware 1.4.6 with a note that its backup copy does not hold 1.4.6 keeps the note, its section saying so, and is sent what such a device is sent with no note',
+        noted(six.hw) && updOf(six.id).unfinished === true && boots(six) === 0 && JSON.stringify(sent) === JSON.stringify(today),
+        JSON.stringify([STORE.get('ncc.updates'), updOf(six.id), today, sent]));
+      STORE.delete('ncc.updates');
+      await letGo(six);
+      const bare = await unit({ patch: 7, hw: 'b7e1000000000000', s: older });
+      check('a device on firmware 1.4.7 with no note is not asked for its boot information, and reads up to date though the copy it does not run holds 1.4.6',
+        boots(bare) === 0 && updOf(bare.id).firmware === 'current' && updOf(bare.id).unfinished === false && STORE.size === 0,
+        JSON.stringify([boots(bare), updOf(bare.id)]));
+      await letGo(bare);
+      release('1.4.6');
+    }
+    /* The stand-in on firmware 1.4.7 answers its boot information as
+       section 34 says, through an update: before it, the copy it does not
+       run ran and confirmed itself holding the firmware it runs; from the
+       first byte an update writes to that copy until the device next
+       starts, being written, with 0.0.0; after each restart the copy it
+       left, which ran and confirmed itself, with what that copy holds. A
+       copy it gave up on its trial is refused, with the version it holds,
+       at that start and at the next, and a copy an update wrote part of
+       and never put in force holds no image it would start, with 0.0.0,
+       once the device next starts. */
+    {
+      release('1.4.8');
+      const otherOf = u => { const b = P.decodeBootInfo(u.sd.bootAnswer()); return JSON.stringify([b.otherState, b.otherVersion]); };
+      const startsAgain = async u => {
+        const c0 = u.sd.s.boot.bootCount;
+        u.sd.switchOffAndOn();
+        await until('it has started again', () => u.sd.s.on && u.sd.s.boot.bootCount > c0, 5000);
+      };
+      const backAgain = u => until('it is connected again', () => entryU(u.id) && entryU(u.id).connected && !entryU(u.id).update.running, 15000);
+      const u = await unit({ idle: true, patch: 7 });
+      const trail = [otherOf(u)];
+      const sampler = setInterval(() => { const x = otherOf(u); if (x !== trail[trail.length - 1]) trail.push(x); }, 2);
+      await press(u);
+      const done = await ended(u);
+      clearInterval(sampler);
+      check('a stand-in on firmware 1.4.7 says of the copy it does not run, through an update to 1.4.8, what section 34 says: confirmed with 1.4.7, being written with 0.0.0, after the first restart confirmed with 1.4.7, being written again, and after the second restart confirmed with 1.4.8',
+        done.said === say('done', 'firmware', { to: '1.4.8' })
+        && JSON.stringify(trail) === JSON.stringify(['[3,"1.4.7"]', '[5,"0.0.0"]', '[3,"1.4.7"]', '[5,"0.0.0"]', '[3,"1.4.8"]']),
+        JSON.stringify([done.said, trail]));
+      await letGo(u);
+      const r = await unit({ idle: true, patch: 7, s: { newCopyCrashes: true } });
+      await press(r);
+      const back = await ended(r);
+      const atBack = otherOf(r);
+      await startsAgain(r);
+      check('a stand-in on firmware 1.4.7 that gave up the new copy on its trial says that copy is refused, with the version it holds, at that start and at the next',
+        back.said === say('stops', 'back.first', { to: '1.4.8', was: '1.4.7' }) && atBack === '[4,"1.4.8"]' && otherOf(r) === '[4,"1.4.8"]',
+        JSON.stringify([back.said, atBack, otherOf(r)]));
+      r.sd.s.newCopyCrashes = false;
+      await backAgain(r);
+      await letGo(r);
+      const h = await unit({ idle: true, patch: 7 });
+      h.sd.hold('app', updateFile('app', 1, { version: [1, 4, 8] }), 5000);
+      const holding = otherOf(h);
+      await startsAgain(h);
+      check('a stand-in on firmware 1.4.7 holding part of an update in the copy it does not run says that copy is being written, with 0.0.0, until it next starts, and then that it holds no image it would start, with 0.0.0',
+        holding === '[5,"0.0.0"]' && otherOf(h) === '[0,"0.0.0"]', JSON.stringify([holding, otherOf(h)]));
+      await backAgain(h);
+      await letGo(h);
+      release('1.4.6');
     }
     /* The browser here holds a device's subscriptions as Chrome does: a
        device switched off and on outside an update is heard again, as the
@@ -2835,7 +3145,7 @@ try {
   check('nothing is loaded from anywhere but the file: nothing was fetched, and the page allows a module of the file\'s own bytes, no script elsewhere, and no connection elsewhere but the update site and the address reports of an issue go to',
     fetched.length === 0 && PAGE.includes("script-src 'unsafe-inline' 'self' blob:;")
     && PAGE.includes("connect-src 'self' https://download.intomind.com https://feedback.intomind.com;")
-    && PAGE.includes('<script type="importmap">{"imports":{"@intomind/sdk":"./vendor/intomind-sdk-1.4.4/index.js"}}</script>'));
+    && PAGE.includes('<script type="importmap">{"imports":{"@intomind/sdk":"./vendor/intomind-sdk-1.4.5/index.js"}}</script>'));
   const exps2 = (await call('/api/experiments')).body, anas2 = (await call('/api/analyses')).body;
   check('what it registered is offered beside the package\'s own, the analysis marked as taking several',
     exps2.length === exps.length + 1 && exps2.at(-1).name === 't_mine' && exps2.at(-1).params[0].name === 'seconds'
@@ -3043,6 +3353,13 @@ try {
   check("a contact check that ends before the device's first judgment, every packet of it after a lost sample, says so in the program's words",
     c4lost.ok && c4lost.body.ok === false && c4lost.body.reason === "the check ended before the device's first judgment, 0.512 s in or later",
     JSON.stringify(c4lost.body));
+  /* Firmware 1.4.6 takes the synthetic signal while contact detection is
+     on, and detection while the synthetic signal is the source. */
+  const syn4 = [await call('/api/config', { leadoff: true, device: U4 }), await call('/api/config', { signal_source: 'synthetic', device: U4 }),
+    await call('/api/config', { leadoff: false, device: U4 }), await call('/api/config', { leadoff: true, device: U4 })];
+  check('on firmware 1.4.6 the synthetic signal is set with contact detection on, and detection with the synthetic signal the source',
+    syn4.every(r => r.ok) && dev4.s.mode === 3 && dev4.s.leadoff, JSON.stringify(syn4.map(r => r.ok ? r.body.applied : r.body)));
+  await call('/api/config', { leadoff: false, signal_source: 'normal', device: U4 });
   await call('/api/disconnect', { device: U4 });
   clearInterval(dev4.feeder);
   await until('the fourth device leaves', () => !linkedOf(U4));
@@ -3071,9 +3388,133 @@ try {
   const off5 = await call('/api/config', { leadoff: false, device: U5 });
   check('turning contact detection off there is not refused', off5.ok && off5.body.applied.leadoff === false
     && dev5.ops.writes.slice(writes5).includes('set_leadoff'), JSON.stringify(off5.body).slice(0, 160));
+  const w5 = dev5.ops.writes.length;
   await call('/api/disconnect', { device: U5 });
   clearInterval(dev5.feeder);
   await until('the fifth device leaves', () => !linkedOf(U5));
+  check('Disconnect asks a device before firmware 1.4.7 to end the link, which it does not know, and the page lets go of it as before',
+    dev5.ops.writes.slice(w5).join() === 'stop_stream,disconnect' && dev5.s.ends === 0 && !dev5.server.connected,
+    JSON.stringify([dev5.ops.writes.slice(w5), dev5.s.ends]));
+
+  /* A device on firmware 1.4.7 (protocol 1.4). */
+  const U6 = 'stand-in-6';
+  const SYNTHETIC_CONTACT = 'the device does not generate the synthetic signal while contact detection is on, '
+    + 'because detection measures the electrodes and the synthetic signal does not come from them. '
+    + 'Turn contact detection off first';
+  const CONTACT_SYNTHETIC = 'the device does not check contact while its signal source is the synthetic signal, '
+    + 'because a check measures the electrodes and the synthetic signal does not come from them. '
+    + 'Choose another signal source first';
+  const dev6 = standIn({ id: U6, hw: 'f0f1f2f3f4f5f6f7', name: "Fay's White IntoMind One", patch: 7 });
+  offered = dev6.device;
+  await link.choose();
+  await until('the sixth device streams', () => linkedOf(U6) && linkedOf(U6).live);
+  /* It says in each packet whether its lead-off bits are its judgment
+     (section 28.3), and its first judgment of a stream comes later than
+     0.512 s in when the device has to start its 0.512 s over for a reason
+     of its own, which a host cannot see. Its live contact reads unknown until the packet that
+     says so, then what it judged; a contact check reads the bits it says
+     are its judgment; and one that ends before its first judgment reads
+     none of the bits before it as one, and says so. */
+  dev6.s.loff = 0b0010;
+  dev6.s.failedTurns = 3;
+  const l6 = messages.length;
+  const on6 = await call('/api/config', { leadoff: true, device: U6 });
+  await until('the sixth device judges contact', () => after(l6, 'data').some(m => m.device === U6 && m.contact.some(x => x !== null)), 10000);
+  const live6 = after(l6, 'data').filter(m => m.device === U6), first6 = live6.findIndex(m => m.contact.some(x => x !== null));
+  check('on firmware 1.4.7, live contact reads unknown until the packet that says it carries the device\'s first judgment, after turns of its detection current that fail, then what it judged',
+    on6.ok && first6 > 0 && dev6.s.failedTurns === 0 && live6.slice(0, first6).every(m => m.contact.every(x => x === null))
+    && live6.slice(first6).every(m => m.contact.join() === 'true,false,true,true'), JSON.stringify(live6.map(m => m.contact)));
+  await call('/api/config', { leadoff: false, device: U6 });
+  const c6 = await call('/api/contact_check', { device: U6 });
+  dev6.s.failedTurns = 10;
+  const c6late = await call('/api/contact_check', { device: U6 });
+  dev6.s.failedTurns = 0;
+  check("on firmware 1.4.7 a contact check reads the bits the device says are its judgment, and one that ends before its first judgment, after turns of its detection current that fail, reads none before it and says so in the program's words",
+    c6.ok && c6.body.ok && c6.body.channels.join() === 'true,false,true,true'
+    && c6late.ok && c6late.body.ok === false && c6late.body.reason === "the check ended before the device's first judgment, 0.512 s in or later",
+    JSON.stringify([c6.body, c6late.body]));
+  /* It generates no synthetic signal while contact detection is on, and
+     checks no contact while the synthetic signal is the source (section
+     32.2). Each refusal is said in words, and one apply that sets both
+     sends detection off before the source and detection on after it. */
+  await call('/api/config', { leadoff: true, device: U6 });
+  const syn6 = await call('/api/config', { signal_source: 'synthetic', device: U6 });
+  check('on firmware 1.4.7 the synthetic signal asked for while contact detection is on is refused in words of its own, and the source stays',
+    syn6.status === 409 && syn6.body === SYNTHETIC_CONTACT && dev6.s.mode === 0 && dev6.s.leadoff, syn6.body);
+  const both6 = await call('/api/config', { leadoff: false, signal_source: 'synthetic', device: U6 });
+  check('one apply that turns contact detection off and chooses the synthetic signal sends detection off first, and both are applied',
+    both6.ok && both6.body.applied.leadoff === false && both6.body.applied.signal_source === 'synthetic' && dev6.s.mode === 3 && !dev6.s.leadoff,
+    JSON.stringify(both6.body).slice(0, 200));
+  const det6 = await call('/api/config', { leadoff: true, device: U6 });
+  const chk6 = await call('/api/contact_check', { device: U6 });
+  check('on firmware 1.4.7 contact detection turned on, and a contact check, while the synthetic signal is the source are refused in words of their own',
+    det6.status === 409 && det6.body === CONTACT_SYNTHETIC && chk6.status === 409 && chk6.body === CONTACT_SYNTHETIC
+    && dev6.s.mode === 3 && !dev6.s.leadoff, JSON.stringify([det6, chk6]));
+  const back6 = await call('/api/config', { signal_source: 'normal', leadoff: true, device: U6 });
+  check('one apply that chooses the electrodes and turns contact detection on sends detection after the source, and both are applied',
+    back6.ok && back6.body.applied.signal_source === 'normal' && back6.body.applied.leadoff === true && dev6.s.mode === 0 && dev6.s.leadoff,
+    JSON.stringify(back6.body).slice(0, 200));
+  await call('/api/config', { leadoff: false, device: U6 });
+  /* A prediction whose data flag bit 1 is set, which from firmware 1.4.7
+     also follows an output the device made and the host never got
+     (section 31.4), says beside it that windows before it are
+     missing. */
+  await call('/api/predictions', { on: true, device: U6 });
+  const p6 = messages.length;
+  (await (await dev6.server.getPrimaryService()).getCharacteristic(P.PREDICTIONS)).notify(P.encodePrediction({
+    index: 1, deviceTime: 1000n, headSlot: 1, headId: '1112131415161718', outputs: [0.25, 0.5, 0.25],
+    windowSamples: 2000, gapInWindow: false, leadoffInWindow: false, dutyReduced: true, inputSource: 0 }));
+  await until('the prediction reaches the page', () => after(p6, 'prediction').some(m => m.device === U6), 3000);
+  const shown6 = (() => {
+    const { type: _t, device: _d, ...prediction } = after(p6, 'prediction').find(m => m.device === U6);
+    const file = join(scratch, 'left-out.json');
+    writeFileSync(file, JSON.stringify({ scenario: 'device_status', status: { ...status(), linked: [{ ...linkedOf(U6), prediction }] }, routes: {} }));
+    return JSON.parse(execFileSync(process.execPath, [join(HERE, 'page_render.js'), file], { encoding: 'utf8' })).predict.html;
+  })();
+  check('a prediction after windows that are missing says so beside it', shown6.includes('windows before this one are missing')
+    && !shown6.includes('skipped'), shown6);
+  await call('/api/predictions', { on: false, device: U6 });
+  /* Another tab takes it: this tab ends its own hold on the link through
+     the browser, and the device is not asked to end the link, which would
+     end it for the tab that holds it too. Use it here takes it back. */
+  const tw6 = dev6.ops.writes.length, t6 = messages.length;
+  locks.request('intomind-command-center:' + U6, { steal: true }, () => new Promise(() => {})).catch(() => {});
+  await until('the sixth device\'s move is said', () => after(t6, 'error').some(m => m.device === U6 && m.text.startsWith('The device moved to another tab')));
+  await until('its link here is let go', () => !dev6.server.connected);
+  check('another tab taking a device on firmware 1.4.7 lets this tab go without asking the device to end the link',
+    !dev6.ops.writes.slice(tw6).includes('disconnect') && dev6.s.ends === 0 && linkedOf(U6).link_action === 'Use it here',
+    JSON.stringify([dev6.ops.writes.slice(tw6), dev6.s.ends, linkedOf(U6).link_action]));
+  await link.choose(U6);
+  await until('the sixth device is back here', () => linkedOf(U6).connected && linkedOf(U6).live);
+  /* Disconnect asks it to end the link from its own side, and it does
+     (section 30). */
+  const w6 = dev6.ops.writes.length;
+  await call('/api/disconnect', { device: U6 });
+  clearInterval(dev6.feeder);
+  await until('the sixth device leaves', () => !linkedOf(U6));
+  check('Disconnect asks a device on firmware 1.4.7 to end the link, after its stream stops, and the device ends it from its own side',
+    dev6.ops.writes.slice(w6).join() === 'stop_stream,disconnect' && dev6.s.ends === 1 && !dev6.server.connected,
+    JSON.stringify([dev6.ops.writes.slice(w6), dev6.s.ends]));
+  /* Moved to another tab while this tab connects it: this tab ends its own
+     hold through the browser, as when another tab takes it, and the device
+     is not asked to end the link. */
+  const U7 = 'stand-in-7';
+  const dev7 = standIn({ id: U7, hw: 'f8f9fafbfcfdfeff', name: "Gus's Black IntoMind One", patch: 7 });
+  let letInfo7;
+  dev7.s.infoHeld = new Promise(r => { letInfo7 = r; });
+  offered = dev7.device;
+  const connecting7 = link.choose().then(() => null, e => e.message);
+  await until('the seventh device is asked its Device Info', () => dev7.s.infoHeld === null);
+  locks.request('intomind-command-center:' + U7, { steal: true }, () => new Promise(() => {})).catch(() => {});
+  await sleep(50);
+  letInfo7();
+  const said7 = await connecting7;
+  check('a device on firmware 1.4.7 moved to another tab while this tab connects it is let go without asking it to end the link',
+    said7 === 'The device moved to another tab. To use it here, press Use it here.' && !dev7.ops.writes.includes('disconnect')
+    && dev7.s.ends === 0 && !dev7.server.connected, JSON.stringify([said7, dev7.ops.writes, dev7.s.ends]));
+  await call('/api/disconnect', { device: U7 });
+  clearInterval(dev7.feeder);
+  await until('the seventh device leaves', () => !linkedOf(U7));
 
   /* Delete, then let go of each. A controller's input kept beside one
      recording goes with it. */

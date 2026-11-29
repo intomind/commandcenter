@@ -463,7 +463,7 @@ def test_a_plain_copy_updates_whole_with_a_backup_removed_once_the_new_program_a
         assert got["note"] == dict(folder=str(folder), result="done", reason=None), got["note"]
         assert got["marked"], "the folder was not marked while it changed"
         told = the_page_is_told(got["note"], folder, w.home)
-        assert told == dict(told=dict(version="1.4.4", offer=None, updating=None, result={"result": "done"}),
+        assert told == dict(told=dict(version="1.4.5", offer=None, updating=None, result={"result": "done"}),
                             note_left=False, backups=[]), told
 
 

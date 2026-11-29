@@ -2999,6 +2999,65 @@ def test_the_two_models_are_never_asked_for_together():
             raise AssertionError("the foundation model was asked for while the generator ran")
 
 
+def _hub_1_4_7(firmware=(1, 4, 7)):
+    """A device that claims everything 1.3 adds, on firmware 1.4.7 unless a
+    test names another."""
+    info = device_info(capabilities=list(FULL) + ["model_cadence"],
+                       capabilities_high=sum(P.CAPABILITIES_HIGH.values()), firmware=firmware)
+    return make_hub(info=info)
+
+
+def test_the_synthetic_signal_and_contact_detection_refused_for_each_other_are_said_in_words():
+    """From firmware 1.4.7 the device generates no synthetic signal while
+    contact detection is on, and checks no contact while the synthetic
+    signal is the source (protocol 1.4, section 32.2). The synthetic signal
+    asked for while detection is on is said in words of its own, and so are
+    detection turned on and a contact check while the signal is the source.
+    One apply that turns detection off and chooses the signal sends
+    detection off first, and one that chooses the electrodes and turns
+    detection on sends detection after the source, so each is applied whole.
+    On firmware 1.4.6 the device refuses neither, as before."""
+    h = _hub_1_4_7()
+    run(h.configure(dict(leadoff=True)))
+    try:
+        run(h.configure(dict(signal_source="synthetic")))
+    except RuntimeError as e:
+        assert str(e) == hub.NO_SYNTHETIC_WITH_CONTACT, e
+    else:
+        raise AssertionError("the synthetic signal was set with contact detection on")
+    assert h.dev.config["mode"] == "normal"
+    assert run(h.configure(dict(leadoff=False, signal_source="synthetic"))) == \
+        dict(leadoff=False, signal_source="synthetic")
+    for ask in (lambda: h.configure(dict(leadoff=True)), lambda: h.check_contact(0.05)):
+        try:
+            run(ask())
+        except RuntimeError as e:
+            assert str(e) == hub.NO_CONTACT_WITH_SYNTHETIC, e
+        else:
+            raise AssertionError("contact detection was turned on with the synthetic signal the source")
+        assert h.dev.config["mode"] == "synthetic" and h.dev.config["leadoff"] is False and not h.contact_enabled
+    assert run(h.configure(dict(signal_source="normal", leadoff=True))) == dict(signal_source="normal", leadoff=True)
+    assert h.dev.config["mode"] == "normal" and h.dev.config["leadoff"] is True and h.contact_enabled
+    old = _hub_1_4_7(firmware=(1, 4, 6))
+    assert run(old.configure(dict(leadoff=True))) == dict(leadoff=True)
+    assert run(old.configure(dict(signal_source="synthetic"))) == dict(signal_source="synthetic")
+    assert run(old.configure(dict(leadoff=True))) == dict(leadoff=True)
+    assert old.dev.config["mode"] == "synthetic" and old.dev.config["leadoff"] is True
+
+
+def test_a_prediction_after_outputs_the_device_left_out_says_so():
+    """A prediction whose data flag bit 1 is set, which from firmware 1.4.7
+    also follows an output the device made and the host never got
+    (protocol 1.4, section 31.4), says beside it that windows before it are
+    missing."""
+    h = _hub_1_4_7()
+    h.on_prediction(h.dev, fake_prediction(slot=0, duty=True))
+    out = render_page({"scenario": "device_status", "status": _program_status(h),
+                       "routes": {**PAGE_ROUTES, "/api/model": run(h.model()), "/api/config": {"applied": {}}}})
+    said = out["predict"]["html"]
+    assert "windows before this one are missing" in said and "skipped" not in said, said
+
+
 def test_a_device_without_the_claims_gets_no_name_or_cadence_panel_and_no_such_request():
     h = make_hub()
     ctl = h.dev.profile()["controls"]
@@ -4732,6 +4791,7 @@ def test_what_the_model_reads_renders_from_the_program_and_is_changed_from_inter
     its stages, in Advanced. Each change names the device shown."""
     h = make_hub()
     h.live = True
+    run(h.read_model_id())
     middle = _operations(h, tier="intermediate")["pin"]
     assert middle["hidden"] is False and re.findall(r'value="([^"]+)"', middle["options"]) == ["stream", "natural"]
     out = _operations(h, tier="advanced", press=["natural", "own"])
@@ -4822,24 +4882,24 @@ def test_a_page_port_already_taken_stops_the_program_with_a_plain_sentence():
 
 
 def test_the_program_refuses_to_start_on_a_library_older_than_the_one_it_needs():
-    """The program needs the intomind library 1.4.4 or later, and the
+    """The program needs the intomind library 1.4.5 or later, and the
     README's install line asks for it. Started on an older library, the
     program says so in two sentences and ends with a status that is not 0,
     before it sets anything up. Its numbers are compared: a version whose
     numbers are above the needed ones is new enough whatever follows them,
     one whose numbers equal them and that marks a release before them, as
-    1.4.4rc1 does, is older, and one that states no numbers counts as
+    1.4.5rc1 does, is older, and one that states no numbers counts as
     older."""
     import os
-    needed = "1.4.4"
+    needed = "1.4.5"
     words = "The Command Center needs the intomind library " + needed + " or later. This computer has {}."
     assert hub.LIBRARY_NEEDED == needed
-    for older in ("1.4.3", "1.3.9", "0.9.12", "1.4", "1.4.4rc1", "1.4.4a1", "1.4.4b2", "1.4.4.dev0", "1.4.3.post1",
+    for older in ("1.4.3", "1.3.9", "0.9.12", "1.4", "1.4.5rc1", "1.4.5a1", "1.4.5b2", "1.4.5.dev0", "1.4.3.post1",
                   "unknown"):
         assert hub.library_too_old(older) == words.format(older), older
     for none in (None, ""):
         assert hub.library_too_old(none) == words.format("one that states no version"), none
-    for fine in (needed, "1.4.10", "1.10.0", "2.0.0", "1.4.5rc1", "1.4.5.dev1", "1.5", "1.4.4.post1"):
+    for fine in (needed, "1.4.10", "1.10.0", "2.0.0", "1.4.6rc1", "1.4.6.dev1", "1.5", "1.4.5.post1"):
         assert hub.library_too_old(fine) is None, fine
     readme = (ROOT / "README.md").read_text()
     assert "    pip install 'intomind[analysis]>=" + needed + "' aiohttp\n" in readme
@@ -4960,10 +5020,13 @@ def _settings(statuses, tier="basic", steps=()):
 
 
 def _settings_devices():
-    """No device; a device that offers everything; one that offers lead-off alone."""
+    """No device; a device that offers everything; one that offers lead-off alone.
+    Each has had its model read, as its connection reads it."""
     full = _hub_1_3()
     narrow = make_hub(info=device_info(capabilities=("leadoff",)))
     full.live = narrow.live = True
+    run(full.read_model_id())
+    run(narrow.read_model_id())
     return dict(none=[served(dict(connected=False))], full=[_program_status(full)],
                 narrow=[_program_status(narrow)])
 
@@ -5120,6 +5183,7 @@ def test_each_level_shows_what_it_is_for_in_bci_settings_with_the_program_and_wi
     gone."""
     h = _hub_1_3()
     h.live = True
+    run(h.read_model_id())
     h.dev._heads[1] = P.Head(1, "valid", 2, "1112131415161718", "mine")
     levels = _levels(_program_status(h), _answers(h))
     _holds_levels(levels, "the program")
@@ -5140,6 +5204,7 @@ def test_each_level_shows_what_it_is_for_in_bci_settings_with_the_program_and_wi
     biased = make_hub(info=device_info(capabilities=list(FULL) + ["model_cadence", "bias_drive"],
                                        capabilities_high=sum(P.CAPABILITIES_HIGH.values())))
     biased.live = True
+    run(biased.read_model_id())
     shown = _levels(_program_status(biased), _answers(biased))
     assert "bias" not in shown["intermediate"]["Signal"]["settings"] and "bias" in shown["advanced"]["Signal"]["settings"]
     assert "Switch to Intermediate to change these" not in HUB_HTML
@@ -5239,6 +5304,7 @@ def test_a_block_with_nothing_to_show_for_the_device_shown_is_not_shown():
     assert none["start"]["tabs"] == ["Device"], none["start"]
     assert none["steps"][0]["blocks"] == ["Connected device"], none["steps"][0]
     gone = make_hub()
+    run(gone.read_model_id())
     gone.dev.connected = False
     gone.why = "The link to the device dropped"
     out = _settings(devices["full"], steps=[dict(press="Signal"), dict(status=_program_status(gone)),

@@ -103,9 +103,9 @@ class FakeDev:
         # The library's own consumers of each sample, packet, window and
         # prediction, apart from the callbacks above, which are the program's.
         self._taps: dict = {"sample": [], "packet": [], "window": [], "prediction": []}
-        # The count a start or a reset restarts, and the device's clock, which
-        # nothing restarts.
-        self.sample, self.ticks = 0, 0
+        # The count a start or a reset restarts, the index it restarts at,
+        # and the device's clock, which nothing restarts.
+        self.sample, self.first_index, self.ticks = 0, 0, 0
         # Whether a cable is in, as the status says it, and the battery
         # level it reports, one level both in its status and when its
         # battery is read.
@@ -178,12 +178,15 @@ class FakeDev:
             rows.append(list(counts))
             self.sample += 1
             self.ticks += 1
-        p = P.Packet(discontinuity=first == 0, leadoff_active=active,
+        # Its lead-off bits are its judgment from the stream's first sample,
+        # and from firmware 1.4.7 each packet says so in data flag bit 5.
+        p = P.Packet(discontinuity=first == self.first_index, leadoff_active=active,
                      mode=self.config.get("mode", "normal"), usb_present=False,
                      samples_lost_before=0, index=first,
                      device_time=int((self.ticks - n) * self.info.tick_hz / rate),
                      leadoff=self.leadoff, gain=int(self.config.get("gain", 12)),
-                     sample_rate_hz=rate, counts=rows)
+                     sample_rate_hz=rate, counts=rows,
+                     leadoff_judged=active and self._from_1_4_7())
         self._hand("packet", p)
         for s in samples:
             self._hand("sample", s)
@@ -310,18 +313,29 @@ class FakeDev:
     async def set_rate(self, sps):
         self.config["rate_sps"] = int(sps)
 
+    def _from_1_4_7(self) -> bool:
+        """Whether its firmware is 1.4.7 or later."""
+        return tuple(self.info.firmware) >= (1, 4, 7)
+
     async def set_mode(self, mode):
         # The device runs one model at a time (1.3): no generator while the
-        # foundation model is in use.
+        # foundation model is in use. From firmware 1.4.7 it generates no
+        # synthetic signal while lead-off detection is on (protocol 1.4,
+        # section 32.2).
         if int(mode) == P.MODES["synthetic"] and (
                 getattr(self, "predictions_on", False)
-                or getattr(self, "embeddings_form", "off") not in (None, "off")):
+                or getattr(self, "embeddings_form", "off") not in (None, "off")
+                or (self._from_1_4_7() and self.config.get("leadoff"))):
             raise RuntimeError("op 0x20 -> status 3")
         self.config["mode"] = P.MODE_BY_CODE[int(mode)]
 
     async def set_leadoff(self, on):
         if not self.can("leadoff"):
             raise RuntimeError("this device does not detect lead-off")
+        # From firmware 1.4.7 it does not detect lead-off while the
+        # synthetic signal is the source (protocol 1.4, section 32.2).
+        if on and self._from_1_4_7() and self.config.get("mode") == "synthetic":
+            raise RuntimeError("op 0x30 -> status 3")
         self.commands.append((P.OPCODES["set_leadoff"], 1 if on else 0))
         self.config["leadoff"] = bool(on)
 
@@ -406,13 +420,21 @@ class FakeDev:
         self.predictions_on = bool(on)
 
     # --- the stream --------------------------------------------------------
+    def _restart_count(self):
+        """The count a start or a reset restarts: at index 1 in the
+        synthetic signal from firmware 1.4.7 (protocol 1.4, section 31.1),
+        and at 0 otherwise, as it always has here."""
+        synthetic = self.config.get("mode") == "synthetic" and self._from_1_4_7()
+        self.sample = self.first_index = 1 if synthetic else 0
+
     async def start(self, samples_per_packet: int = 25):
         # A start restarts the count, as the device's does.
-        self.streaming, self.sample, self.ended_by_usb = True, 0, False
+        self.streaming, self.ended_by_usb = True, False
+        self._restart_count()
 
     async def reset_epoch(self):
         self.commands.append((P.OPCODES["reset_epoch"], None))
-        self.sample = 0
+        self._restart_count()
 
     async def stop(self):
         # A device answers a stop with ok whether or not it is streaming,
@@ -608,6 +630,17 @@ class One:
         self.battery_percent, self.charger = battery, charger
         self.streaming = False
         self.gain_code, self.rate_code = 5, 5
+        #: Its signal source, by the protocol's code, whether lead-off
+        #: detection is on, and whether it claims the synthetic signal, as a
+        #: test sets it.
+        self.mode, self.leadoff, self.synthetic = 0, False, False
+        #: Whether a weights transfer has written to the weights since it
+        #: started, and the copy it does not run since then.
+        self.weights_written, self.other_written = False, False
+        #: What its boot record says of the copy it does not run, as it
+        #: found that copy when it last started (protocol 1.4, section 34):
+        #: 3, ran and confirmed itself, until a start finds otherwise.
+        self.other_state = 3
         self.transfer = None
         self.writing, self.queue = False, []
         self.client = None
@@ -621,9 +654,9 @@ class One:
         #: What a test sets: the answer to ACTIVATE lost on the air, the
         #: answer not sent at all, a confirmation that fails, the system
         #: refusing a connection, and the device kept away.
-        #: Whether its Device Info claims a model, as it composed it when
-        #: it last started.
-        self.claimed = self.claims_model()
+        #: Whether its Device Info claims a model, and the model ready, as
+        #: it composed it when it last started.
+        self.claimed, self.ready = self.claims_model(), self.model_works
         self.activate_answer_lost = False
         self.activate_answer_unsent = False
         self.confirm_fails = False
@@ -680,11 +713,17 @@ class One:
 
     def claims_model(self) -> bool:
         """A working model is claimed. Without one, firmware up to 1.4.6
-        claims none, and 1.4.7 claims it and says it has no weights."""
-        return self.model_works or self.version >= (1, 4, 7)
+        claims none, and 1.4.7 claims it, not ready, and says it has no
+        weights."""
+        return self.model_works or self.from_1_4_7()
+
+    def from_1_4_7(self) -> bool:
+        """Whether the firmware it runs is 1.4.7 or later."""
+        return self.version >= (1, 4, 7)
 
     def info_bytes(self) -> bytes:
-        names = ["leadoff", "battery_voltage", "update"] + (["model", "model_ready"] if self.claimed else [])
+        names = ["leadoff", "battery_voltage", "update"] + (["model"] if self.claimed else []) \
+            + (["model_ready"] if self.claimed and self.ready else [])
         caps_ = sum(P.CAPABILITIES[n] for n in names)
         rates = sum(1 << b for b in P.RATE_BY_INFO_BIT)
         out = bytearray(P.INFO_LEN)
@@ -698,13 +737,57 @@ class One:
         _struct.pack_into("<HHHBBHH", out, 40, 96 if model else 0, 500, 2000 if model else 0,
                           4 if model else 0, 8 if model else 0, 1024 if model else 0, self.CHUNK)
         _struct.pack_into("<II", out, 52, self.ROOM["app"], self.ROOM["weights"])
-        _struct.pack_into("<I", out, 76, P.CAPABILITIES_HIGH["device_name"])
+        _struct.pack_into("<I", out, 76, P.CAPABILITIES_HIGH["device_name"]
+                          | (P.CAPABILITIES_HIGH["synthetic"] if self.synthetic else 0))
         return bytes(out)
 
     def status_bytes(self) -> bytes:
         charger = {v: k for k, v in P.CHARGER_STATES.items()}[self.charger]
-        return P._STATUS.pack(1 if self.streaming else 0, 0, self.gain_code, self.rate_code, charger, self.battery_percent, 0,
-                              1 if self.charger != "no input" else 0, 0, 0)
+        return P._STATUS.pack(1 if self.streaming else 0, self.mode, self.gain_code, self.rate_code, charger,
+                              self.battery_percent, 0, 1 if self.charger != "no input" else 0, 0, 0)
+
+    def boot_bytes(self) -> bytes:
+        """Its boot information: eight bytes, and from firmware 1.4.7 four
+        more on the copy it does not run (protocol 1.4, section 34): being
+        written by an update since it started, with 0.0.0, and otherwise
+        what its boot record said of that copy when it last started, with
+        the version the copy holds, or 0.0.0 where it holds no image it
+        would start."""
+        out = _struct.pack("<BBBBI", self.running, _REASON[self.reason], 1 if self.confirmed else 0, 0, self.count)
+        if not self.from_1_4_7():
+            return out
+        if self.other_written:
+            return out + bytes([5, 0, 0, 0])
+        version = (0, 0, 0) if self.other_state == 0 else self.copies[1 - self.running]["version"]
+        return out + bytes([self.other_state, *version])
+
+    def _weights_coming(self) -> bool:
+        """Whether a weights transfer to it is under way."""
+        t = self.transfer
+        return t is not None and t["target"] == "weights" and t["state"] == "receiving"
+
+    def _refused_1_4_7(self, name: str, arg) -> int:
+        """The status firmware 1.4.7 refuses a request with that every
+        firmware before it took, or 0: synthetic mode and lead-off detection
+        refuse each other (protocol 1.4, section 32.2), and the synthetic
+        signal refuses a weights transfer under way and a model such a
+        transfer left not running (section 32.3)."""
+        if not self.from_1_4_7():
+            return 0
+        broken = self.weights_written and not self.model_works and not self.model_stopped
+        if name == "set_mode" and arg == P.MODES["synthetic"]:
+            if self.leadoff or (self._weights_coming() and self.mode != arg):
+                return 3
+            if broken:
+                return 2
+        if name == "set_leadoff" and arg and self.mode == P.MODES["synthetic"]:
+            return 3
+        if name == "start_stream" and self.mode == P.MODES["synthetic"]:
+            if self._weights_coming():
+                return 3
+            if broken:
+                return 2
+        return 0
 
     # --- the link --------------------------------------------------------------
     async def accept(self, client) -> None:
@@ -829,11 +912,13 @@ class One:
             return
         if name in self.silent:
             return
-        status, payload = 0, b""
+        status, payload, ends = 0, b"", False
         if name in self.refuses:
             status = 2
         elif name in self.busy:
             status = 3
+        elif self._refused_1_4_7(name, arg):
+            status = self._refused_1_4_7(name, arg)
         elif name == "start_stream":
             self.streaming = True
         elif name == "stop_stream":
@@ -845,28 +930,46 @@ class One:
             payload = _struct.pack("<HBB", 3700, self.battery_percent,
                                    {v: k for k, v in P.CHARGER_STATES.items()}[self.charger])
         elif name == "get_boot_info":
-            payload = _struct.pack("<BBBBI", self.running, _REASON[self.reason], 1 if self.confirmed else 0, 0,
-                                   self.count)
+            payload = self.boot_bytes()
         elif name == "get_model_info":
             if not (self.model_works or self.model_stopped) and self.version < (1, 4, 7):
                 status = 2
             else:
                 state = 3 if self.model_stopped else 2 if self.model_works else 1
-                ident = bytes.fromhex(self.model) if self.model_works and self.model else bytes(8)
+                # From firmware 1.4.7 the id reads zero unless the model is
+                # ready (protocol 1.4, section 33).
+                named = state == 2 if self.from_1_4_7() else self.model_works
+                ident = bytes.fromhex(self.model) if named and self.model else bytes(8)
                 payload = (bytes([state, 0, 0, 0]) + ident + bytes([1, 0, 0, 1, 0])
                            + _struct.pack("<HH", 3000, 0) + bytes([0]))
-        elif name in ("set_gain", "set_rate"):
+        elif name in ("set_gain", "set_rate", "set_mode"):
             if self.streaming:
                 status = 3
             elif name == "set_gain":
                 self.gain_code = arg
-            else:
+            elif name == "set_rate":
                 self.rate_code = arg
-        elif name in ("set_samples_per_packet", "reset_epoch", "set_leadoff", "clear_bonds"):
+            elif arg == P.MODES["synthetic"] and not self.synthetic:
+                status = 2
+            else:
+                self.mode = arg
+        elif name == "set_leadoff":
+            self.leadoff = bool(arg)
+        elif name == "disconnect":
+            # From firmware 1.4.7 it answers, then ends the link from its
+            # own side (protocol 1.4, section 30). Before it, the request is
+            # one it does not know.
+            if self.from_1_4_7():
+                ends = True
+            else:
+                status = 1
+        elif name in ("set_samples_per_packet", "reset_epoch", "clear_bonds"):
             pass
         else:
             status = 2
         self._notify(P.CONTROL_RESPONSE, bytes([op, status]) + payload)
+        if ends:
+            asyncio.get_running_loop().call_soon(self.drop)
 
     # --- the update service ------------------------------------------------------
     def _answer(self, op: str, status: int = 0, payload: bytes = b"") -> None:
@@ -879,7 +982,7 @@ class One:
         if t is not None and t["target"] == "weights" and self.model_stopped:
             self.model_stopped = False
             if t["written"]:
-                self.model_works = False
+                self.model_works, self.weights_written = False, True
 
     def _update(self, data: bytes) -> None:
         op = {v: k for k, v in P.UPDATE_OPS.items()}.get(data[0])
@@ -901,7 +1004,11 @@ class One:
                 if target == "weights":
                     self.model_stopped = True
             self.starts.append(len(t["held"]))
-            return self._answer("start", 0, _struct.pack("<BHI", t["copy"], self.CHUNK, len(t["held"])))
+            # From firmware 1.4.7 the largest write it takes is the smaller
+            # of its own and what the link carries (protocol 1.4, section
+            # 29.2), and before it its own whatever the link.
+            chunk = min(self.CHUNK, self.link[0] - 3) if self.link and self.from_1_4_7() else self.CHUNK
+            return self._answer("start", 0, _struct.pack("<BHI", t["copy"], chunk, len(t["held"])))
         if op == "query":
             if t is None:
                 return self._answer("query", 0, _struct.pack("<BII", 0, 0, 0))
@@ -914,10 +1021,12 @@ class One:
             if t is None or t["state"] not in ("receiving", "complete"):
                 # With no transfer under way it answers no transfer, with
                 # its verdict on one that failed, and a model's transfer
-                # that failed ends there.
+                # that failed ends there. From firmware 1.4.7 a transfer
+                # that failed answers verification failed, with the verdict
+                # (protocol 1.4, section 29.3).
                 if t is not None and t["state"] == "failed" and t["refusal"]:
                     self._model_ends(t)
-                    return self._answer("finish", 4, bytes([_VERDICT[t["refusal"]]]))
+                    return self._answer("finish", 6 if self.from_1_4_7() else 4, bytes([_VERDICT[t["refusal"]]]))
                 return self._answer("finish", 4)
             if t["state"] == "complete":
                 # Asked again after it verified, it has no transfer under
@@ -995,16 +1104,21 @@ class One:
             return
         before = len(t["held"])
         t["held"] += chunk[:t["total"] - before]
+        if t["target"] == "app":
+            self.other_written = True
         if t.get("garbled") and before <= self.GARBLED_AT < len(t["held"]):
             t["held"][self.GARBLED_AT] ^= 0xFF
         if before < P.ENVELOPE_LEN <= len(t["held"]):
             refusal = self._envelope(t)
             if refusal:
                 # Refused at its first 32 bytes: the transfer has failed at
-                # 32, its checksum taken over the whole write that brought
-                # the 32nd byte, and every later write is dropped. A model
-                # stays stopped until FINISH, ABORT or a restart.
-                t["crc"] = _zlib.crc32(bytes(t["held"])) & 0xFFFFFFFF
+                # 32, and every later write is dropped. Its checksum is
+                # taken over those 32 bytes from firmware 1.4.7, and over
+                # the whole write that brought the 32nd byte before it
+                # (protocol 1.4, section 29.3). A model stays stopped until
+                # FINISH, ABORT or a restart.
+                if not self.from_1_4_7():
+                    t["crc"] = _zlib.crc32(bytes(t["held"])) & 0xFFFFFFFF
                 del t["held"][P.ENVELOPE_LEN:]
                 t["state"], t["refusal"] = "failed", refusal
                 return
@@ -1070,6 +1184,8 @@ class One:
                              copy=1 - self.running if target == "app" else 0, garbled=False)
         if target == "weights":
             self.model_stopped = True
+        else:
+            self.other_written = True
 
     # --- starting ------------------------------------------------------------------
     def restart(self, why: str = "software") -> None:
@@ -1093,19 +1209,28 @@ class One:
         self.on, self.count = True, self.count + 1
         for kind, names in self.from_start.items():
             getattr(self, kind).update(names)
+        # What its boot record says of the copy it does not run, as it
+        # finds it now: the copy it left for a marked one, which ran and
+        # confirmed itself, or was still on trial; a copy it gave up on its
+        # trial, refused; a copy an update wrote to and that it did not
+        # start, no image it would start; and otherwise as it was.
         if self.marked is not None and self.ignores_mark:
             self.marked, self.reason = None, why
         elif self.marked is not None:
+            self.other_state = 3 if self.confirmed else 2
             self.running, self.marked = self.marked, None
             self.confirmed, self.reason, self.trial_starts = False, "update", 1
         elif not self.confirmed:
             self.trial_starts += 1
             if self.trial_starts > 2:
                 self.running, self.confirmed, self.reason, self.trial_starts = 1 - self.running, True, "rollback", 0
+                self.other_state = 4
             else:
                 self.reason = why
         else:
             self.reason = why
+        if self.other_written and self.reason not in ("update", "rollback"):
+            self.other_state = 0
         t, self.transfer = self.transfer, None
         if t is not None and t["state"] in ("receiving", "aborted", "failed"):
             self._model_ends(t)
@@ -1116,7 +1241,10 @@ class One:
         if self.new_model is not None:
             self.model, self.model_works, self.new_model = self.new_model, True, None
         self.streaming = False
-        self.claimed = self.claims_model()
+        # Its source and lead-off detection are not kept across a start.
+        self.mode, self.leadoff = 0, False
+        self.weights_written, self.other_written = False, False
+        self.claimed, self.ready = self.claims_model(), self.model_works
         if self.new_copy_crashes and not self.confirmed:
             # A new copy that fails at every start restarts before any host
             # can connect, until the device gives it up.

@@ -70,7 +70,7 @@
     "starting.after": "The device runs firmware {to} but has not finished starting it. Disconnect it, connect it again, then press Finish the update.",
     "model.unchanged": "The update stopped before the model on the device was changed: {reason}. The device runs its model as before.",
     "unanswered.model": "The device holds model {model} and starts it the next time it is switched on. Switch it off and on, then press Connect to carry on.",
-    "model.broken": "The update stopped while model {model} was being sent: {reason}. The model on the device does not run until a model is installed. Recording and streaming work as before. Press Install model {model}.",
+    "model.broken": "The update stopped while model {model} was being sent: {reason}. The model on the device does not run until a model is installed. Recording and streaming from the electrodes work as before. Press Install model {model}.",
     "model.restart": "The device restarted, and model {model} does not run. Press Install model {model} to send it again."
   },
   "holds": {

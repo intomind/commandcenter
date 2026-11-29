@@ -171,9 +171,11 @@ measuring. It is off unless you turn it on. On the
 IntoMind One the device samples at gain 1 while contact detection is on, and
 a gain chosen meanwhile takes effect when contact detection goes off.</p>
 <p>From firmware 1.4.6 the IntoMind One first judges its electrodes 0.512
-seconds after its stream starts with detection on, or later where samples were
-lost before then. Until then each trace says
-contact unknown, and a check reads only what came after.</p>
+seconds after its stream starts with detection on, or later when samples were
+lost before then or, from firmware 1.4.7, when the device has to start its
+0.512 seconds over for a reason of its own, which this computer cannot see.
+Until then each trace says contact unknown, and a check reads only what came
+after.</p>
 <p>The IntoMind One cannot check electrode contact on firmware older than
 1.4.6. On such a device the page offers no check, and the Configuration list
 offers no contact detection. In place of each it says, with the device's own
@@ -245,14 +247,14 @@ this device.</i>, with <b>Check again</b> to read the list once more and no
 button that updates.</p>
 <p>Each button runs its whole update with no second press:</p>
 <ul>
-  <li><b>Update the firmware to 1.4.6</b> puts the new firmware in both of the
+  <li><b>Update the firmware to 1.4.7</b> puts the new firmware in both of the
   device's copies, the one it runs and its backup. The device restarts twice
   and connects again by itself. Keep it switched on and close by until the
   page says it is done.</li>
   <li><b>Finish the update</b> appears when the backup copy does not hold the
   firmware the device runs yet, as after an update that stopped in its second
   step. The section then reads <i>The update is not finished: the backup copy
-  does not hold 1.4.6 yet.</i> It writes the backup copy alone.</li>
+  does not hold 1.4.7 yet.</i> It writes the backup copy alone.</li>
   <li><b>Change the model to Mu 171K</b> replaces the model on the device and
   restarts it once. Before it starts, the page names the heads in your slots
   that were not trained with the new model, so they won't fit it, and asks
@@ -262,7 +264,7 @@ button that updates.</p>
   <li><b>Install model Mu 171K</b> appears when the section reads <i>The model
   on the device does not run.</i>, as after a model change that stopped while
   the model was being sent. It installs the model. Recording and streaming
-  work without one.</li>
+  from the electrodes work without one.</li>
 </ul>
 <p>The model is changed or installed only on a device that runs firmware
 1.4.7 or later. On older firmware the section still shows the model's line,
@@ -273,7 +275,7 @@ where download.intomind.com offers the device a firmware of at least
 charge it, or plug it in, and press again. Every file the update needs is
 fetched before anything is sent, so a file that cannot be fetched leaves the
 device as it was. Each step says what it does, such as <i>Step 1 of 2.
-Sending firmware 1.4.6 to the device: 42%.</i>, and the device's state reads
+Sending firmware 1.4.7 to the device: 42%.</i>, and the device's state reads
 <i>Taking an update</i>, or <i>Restarting for an update</i> while it restarts.
 The update ends with <i>Done.</i> and what the device runs. After a restart
 the device's built-in head is selected again, and the page says so when you

@@ -142,19 +142,19 @@ def test_an_issue_with_both_boxes_ticked_with_each_unticked_and_with_no_device()
         return out, body
 
     out, both = sent()
-    assert both == dict(kind="issue", text=words, app="program", version="1.4.4", system=system, device=device), both
+    assert both == dict(kind="issue", text=words, app="program", version="1.4.5", system=system, device=device), both
     assert list(both) == ["kind", "text", "app", "version", "system", "device"], list(both)
     assert shown(out["steps"][-2]["card"]["step1"]) == ["text", "count", "system", "device", "send", "cancel"]
     assert status["linked"][0]["actual"]["composed_name"] == "Ada's Blue IntoMind One"
     assert "Ada" not in json.dumps(both) and status["linked"][0]["name"] not in json.dumps(both)
     _, no_system = sent({"untick": "system"})
-    assert no_system == dict(kind="issue", text=words, app="program", version="1.4.4", device=device), no_system
+    assert no_system == dict(kind="issue", text=words, app="program", version="1.4.5", device=device), no_system
     _, no_device = sent({"untick": "device"})
-    assert no_device == dict(kind="issue", text=words, app="program", version="1.4.4", system=system), no_device
+    assert no_device == dict(kind="issue", text=words, app="program", version="1.4.5", system=system), no_device
     _, neither = sent({"untick": "system"}, {"untick": "device"})
-    assert neither == dict(kind="issue", text=words, app="program", version="1.4.4"), neither
+    assert neither == dict(kind="issue", text=words, app="program", version="1.4.5"), neither
     out, none = sent(before=())
-    assert none == dict(kind="issue", text=words, app="program", version="1.4.4", system=system), none
+    assert none == dict(kind="issue", text=words, app="program", version="1.4.5", system=system), none
     assert shown(out["steps"][0]["card"]["step1"]) == ["text", "count", "system", "send", "cancel"]
     _, alone = sent(link="browser")
     assert alone["app"] == "page" and alone["device"] == device, alone
@@ -346,7 +346,7 @@ def test_an_error_notice():
     [(url, body)] = bodies(out)
     assert url == SOURCE + "/report" and ID.fullmatch(body["id"])
     assert {k: v for k, v in body.items() if k != "id"} == dict(
-        kind="error", error="Could not connect: The device did not answer.", app="program", version="1.4.4",
+        kind="error", error="Could not connect: The device did not answer.", app="program", version="1.4.5",
         system={"os": "Windows", "browser": "Chrome 142"},
         device={"product": "Example Device", "hardware": "1.2.0", "firmware": "1.4.6", "model": "Mu 171K"}), body
     sent = out["steps"][5]["notices"][-1]
@@ -432,12 +432,12 @@ def test_the_report_carries_this_command_center_s_version_and_an_id_of_the_brows
     """The version is one named constant, this release's, which the package
     the page vendors shares, and each id is three groups of four of the 32
     letters and digits, made from the browser's secure random numbers."""
-    assert HUB_HTML.count("const COMMAND_CENTER_VERSION='1.4.4';") == 1
-    assert "const VENDOR='./vendor/intomind-sdk-1.4.4/index.js';" in HUB_HTML
+    assert HUB_HTML.count("const COMMAND_CENTER_VERSION='1.4.5';") == 1
+    assert "const VENDOR='./vendor/intomind-sdk-1.4.5/index.js';" in HUB_HTML
     assert "crypto.getRandomValues(" in HUB_HTML and "Math.random" not in HUB_HTML
     out = feedback([step for _ in range(6) for step in issue() + [{"press": "skip"}]])
     ids = [body["id"] for _, body in bodies(out)]
-    assert out["version"] == "1.4.4" and out["source"] == SOURCE
+    assert out["version"] == "1.4.5" and out["source"] == SOURCE
     assert len(ids) == 6 and len(set(ids)) == 6 and all(ID.fullmatch(i) for i in ids), ids
 
 

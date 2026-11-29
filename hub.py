@@ -37,7 +37,7 @@ if __name__ == "__main__" and UPDATER.under_way(pathlib.Path(__file__).resolve()
 
 #: The intomind library this program needs, or a later one: it calls
 #: functions that no older library has.
-LIBRARY_NEEDED = "1.4.4"
+LIBRARY_NEEDED = "1.4.5"
 
 
 #: What follows a version's numbers when it is a release before them, as
@@ -168,6 +168,22 @@ SETTABLE = {"gain": "gain", "sample_rate": "rate",
 #: embeddings and predictions, never both.
 ONE_MODEL = ("the device runs one AI model at a time: the generator behind the synthetic "
              "signal, or the foundation model behind embeddings and predictions")
+#: 1.4, from firmware 1.4.7: synthetic mode and lead-off detection exclude
+#: each other (section 32.2). Said when the synthetic signal is refused while
+#: contact detection is on, and when contact detection is refused while the
+#: synthetic signal is the source.
+NO_SYNTHETIC_WITH_CONTACT = ("the device does not generate the synthetic signal while contact detection is on, "
+                             "because detection measures the electrodes and the synthetic signal does not come "
+                             "from them. Turn contact detection off first")
+NO_CONTACT_WITH_SYNTHETIC = ("the device does not check contact while its signal source is the synthetic signal, "
+                             "because a check measures the electrodes and the synthetic signal does not come from "
+                             "them. Choose another signal source first")
+#: 1.4, from firmware 1.4.7: the generator travels with the model's weights
+#: (section 32.3). Said when the synthetic signal, or a stream of it, is
+#: refused as unsupported by a device that claims it and whose model does not
+#: run.
+NO_SYNTHETIC_WITHOUT_MODEL = ("the generator behind the synthetic signal is installed with the model, and the "
+                              "model on the device does not run. Install the model first")
 
 #: Said when embeddings are asked of a device that is not streaming.
 NOT_STREAMING = "the device sends its encoder's output only while it streams, and it is not streaming now"
@@ -278,7 +294,7 @@ UPDATE_SAY = {
         "starting.after": "The device runs firmware {to} but has not finished starting it. Disconnect it, connect it again, then press Finish the update.",
         "model.unchanged": "The update stopped before the model on the device was changed: {reason}. The device runs its model as before.",
         "unanswered.model": "The device holds model {model} and starts it the next time it is switched on. Switch it off and on, then press Connect to carry on.",
-        "model.broken": "The update stopped while model {model} was being sent: {reason}. The model on the device does not run until a model is installed. Recording and streaming work as before. Press Install model {model}.",
+        "model.broken": "The update stopped while model {model} was being sent: {reason}. The model on the device does not run until a model is installed. Recording and streaming from the electrodes work as before. Press Install model {model}.",
         "model.restart": "The device restarted, and model {model} does not run. Press Install model {model} to send it again.",
     },
     "holds": {
@@ -454,6 +470,10 @@ def firmware_line(installed: str | None, latest: dict | None, unfinished: bool) 
 #: its model. On older firmware the model's line shows, and no model's
 #: update starts.
 MODEL_FIRMWARE = "1.4.7"
+#: The first firmware whose boot information says what the copy the device
+#: does not run holds (protocol 1.4, section 34). A device before it says
+#: nothing of that copy.
+OTHER_COPY_FROM = "1.4.7"
 
 
 def model_waits(installed: str | None) -> bool:
@@ -508,7 +528,7 @@ NOTES = pathlib.Path.home() / ".local" / "share" / "intomind" / "updates.json"
 #: This Command Center's version, the same as the page's, which a test holds
 #: equal. update.py reads a program's version from this line, so it stays
 #: written as it is.
-COMMAND_CENTER_VERSION = "1.4.4"
+COMMAND_CENTER_VERSION = "1.4.5"
 
 #: Where on the update site the newest program is named, with the version of
 #: the library it runs on.
@@ -1502,15 +1522,26 @@ class Unit:
 
     async def _start(self, **kw):
         """Start the stream. On USB power the device refuses, and the
-        refusal is said in words."""
+        refusal is said in words, as is a stream of the synthetic signal
+        refused as unsupported by a device that claims it and whose model
+        does not run (protocol 1.4, section 32.3)."""
         try:
             await self.dev.start(**kw)
         except Refused as e:
             if e.status == P.STATUS_USB_POWER:
                 self._plugged_in()
                 raise RuntimeError(UNPLUG_TO_RECORD) from e
+            if e.status == 2 and self.actual_state().get("signal_source") == "synthetic" and self._no_generator():
+                raise RuntimeError(NO_SYNTHETIC_WITHOUT_MODEL) from e
             raise
         self.plugged = False
+
+    def _no_generator(self) -> bool:
+        """Whether the device claims the synthetic signal and its model
+        does not run, as this program last read the model: from firmware
+        1.4.7 the generator behind the signal travels with the model's
+        weights (protocol 1.4, section 32.3)."""
+        return bool(self.dev.can("synthetic")) and self.model_runs is False
 
     def _plugged_in(self):
         """The device is plugged in and its stream is stopped for it: its
@@ -1604,7 +1635,7 @@ class Unit:
                 except Exception:
                     pass
                 await asyncio.sleep(0.05)
-            await self.dev.set_leadoff(on)
+            await self._set_leadoff(on)
 
         # The check reads every reading of its own from a list of its own.
         # The live view's list is emptied by the flush every 80 ms, so judged
@@ -1659,7 +1690,7 @@ class Unit:
         Both facts are true at once, so this is the operator's call and the
         page says what it costs rather than deciding for them.
         """
-        await self.dev.set_leadoff(on)
+        await self._set_leadoff(on)
         if on:
             # The bits the device sent before detection was on read 0 and
             # say nothing of contact, so contact is judged from what it
@@ -1669,6 +1700,18 @@ class Unit:
         if not on:
             self._contact = self._contact_unknown()
         await self.hub.emit(self.hub.status())
+
+    async def _set_leadoff(self, on: bool):
+        """Lead-off detection on or off, as the device takes it. Turned on
+        while the synthetic signal is the source, the device refuses it busy
+        from firmware 1.4.7 (protocol 1.4, section 32.2), and that is said in
+        words."""
+        try:
+            await self.dev.set_leadoff(on)
+        except RuntimeError as e:
+            if on and self.actual_state().get("signal_source") == "synthetic" and re.search(r"status 3\b", str(e)):
+                raise RuntimeError(NO_CONTACT_WITH_SYNTHETIC) from e
+            raise
 
     async def quiesce(self):
         """Force a known state on connect.
@@ -1969,8 +2012,13 @@ class Unit:
     async def _apply_settings(self, settings: dict) -> dict:
         applied = {}
         # Lead-off first, because it goes through the path that also clears the
-        # cached contact verdict.
-        if "leadoff" in settings:
+        # cached contact verdict. Turned on in the same apply as the signal
+        # source, it goes after the source: from firmware 1.4.7 the device
+        # does not check contact while the synthetic signal is the source,
+        # nor generate that signal while it checks contact (protocol 1.4,
+        # section 32.2), so detection off goes before the source and on after.
+        leadoff_after = "leadoff" in settings and "signal_source" in settings and _turned_on(settings["leadoff"])
+        if "leadoff" in settings and not leadoff_after:
             on = _turned_on(settings["leadoff"])
             await self.set_contact_detection(on)
             applied["leadoff"] = on
@@ -1987,12 +2035,23 @@ class Unit:
             try:
                 await self.dev.set_mode(P.MODES[settings["signal_source"]])
             except RuntimeError as e:
-                # The device's own refusal is the authority; this puts it in words.
+                # The device's own refusal is the authority; this puts it in
+                # words: busy with contact detection on, from firmware 1.4.7
+                # (protocol 1.4, section 32.2), and otherwise busy with the
+                # foundation model; unsupported, on a device that claims the
+                # signal, while its model does not run (section 32.3).
                 if settings["signal_source"] == "synthetic" and "status 3" in str(e):
+                    if self.actual_state().get("leadoff") is True:
+                        raise RuntimeError(NO_SYNTHETIC_WITH_CONTACT) from e
                     raise RuntimeError(f"{ONE_MODEL}. Turn predictions off, and let any "
                                        "embeddings collection finish, first") from e
+                if settings["signal_source"] == "synthetic" and re.search(r"status 2\b", str(e)) and self._no_generator():
+                    raise RuntimeError(NO_SYNTHETIC_WITHOUT_MODEL) from e
                 raise
             applied["signal_source"] = settings["signal_source"]
+            if leadoff_after:
+                await self.set_contact_detection(True)
+                applied["leadoff"] = True
         if "bias" in settings:
             # The library refuses a device that drives no bias electrode, and
             # a mode the contract does not define, in its own words.
@@ -2624,6 +2683,8 @@ class Update:
         self.said, self.percent, self.head_note = None, None, False
         self.restarted, self.called_off = False, False
         self.streamed, self.head, self.boot = False, None, None
+        #: Which stop it ended in, by its key in the words, or None.
+        self.stop_key = None
         #: A person's press on Connect, while it waits for one.
         self.waiting = None
         self.task = None
@@ -2685,6 +2746,7 @@ class Update:
         return dict(to=self.to, was=self.was, model=self.model_name, site=site_name(UPDATE_SOURCE), **more)
 
     def _stop(self, key: str, **values) -> None:
+        self.stop_key = key
         raise Stopped(say("stops", key, **self._values(**values)))
 
     def _reason(self, key: str, **values) -> str:
@@ -2721,13 +2783,20 @@ class Update:
     async def _end(self) -> None:
         """The stream starts again if it ran at the press, and a head other
         than the built-in selected at the press is said to be selected no
-        more, once a restart has selected the built-in."""
+        more, once a restart has selected the built-in. After a model's
+        update that stopped while the model was being sent, a stream that
+        cannot start again is said as a stream that cannot start when a
+        device connects is said: from firmware 1.4.7 the synthetic signal
+        does not run without the model (protocol 1.4, section 32.3)."""
         u = self.unit
         if self.streamed and u is not None and u.connected:
             try:
                 await u.set_live(True)
-            except Exception:                                 # noqa: BLE001
-                pass
+            except Exception as e:                            # noqa: BLE001
+                if self.stop_key == "model.broken":
+                    print(f"could not start the device's stream: {said(e)}")
+                    await self.hub.emit({"type": "note", "device": self.id,
+                                         "text": f"could not start the device's stream: {said(e)}"})
         self.head_note = self.restarted and self.head not in (None, 0)
         await self._emit()
 
@@ -2736,10 +2805,12 @@ class Update:
         its pass."""
         why = self._reason(reason)
         if self.what == "model":
-            return say("stops", "model.broken" if self.install else "model.unchanged", **self._values(reason=why))
-        if not first:
-            return say("stops", "unfinished", **self._values(reason=why))
-        return say("stops", "refused.first" if refused else "send.first", **self._values(reason=why))
+            self.stop_key = "model.broken" if self.install else "model.unchanged"
+        elif not first:
+            self.stop_key = "unfinished"
+        else:
+            self.stop_key = "refused.first" if refused else "send.first"
+        return say("stops", self.stop_key, **self._values(reason=why))
 
     # --- before anything is sent ---------------------------------------------
     async def _checks(self, files) -> dict:
@@ -3051,7 +3122,9 @@ class Update:
         from its count; after the library's abort the device is sent the
         file from the start. Changing a working model, a stop before the
         device took START leaves it as it was, and after it the model is
-        asked whether it runs."""
+        asked whether it runs. A model it says does not run is what this
+        program last read of it, which the Model tab and the update
+        follow."""
         why = self._reason(stop_reason(e, self.connected)[1])
         if self.install:
             self._stop("model.broken", reason=why)
@@ -3063,6 +3136,10 @@ class Update:
                 runs = (await self.dev.model_info()).state == "ready"
             except Exception:                                 # noqa: BLE001
                 runs = False
+            else:
+                unit = self.unit
+                if not runs and unit is not None:
+                    unit.model_runs, unit.model_id = False, None
         self._stop("model.unchanged" if runs else "model.broken", reason=why)
 
 
@@ -3509,6 +3586,7 @@ class Hub:
             unit.update.back()
             await self.emit(self.status())
             return dev
+        await self.drop_contradicted_note(unit)
         if UPDATE_SOURCE and dev.can("update"):
             asyncio.get_running_loop().create_task(self.check_latest())
         # Lead-off detection is NOT enabled here: it is off until a person
@@ -3536,6 +3614,28 @@ class Hub:
             await self.emit({"type": "note", "device": unit.id,
                              "text": f"could not start the device's stream: {said(e)}"})
         return dev
+
+    async def drop_contradicted_note(self, unit) -> None:
+        """The note that a device's backup copy is unfinished, dropped where
+        the device says otherwise. A device that connects with no update of
+        it running, with a note for the firmware it runs, is asked for its
+        boot information once, and an answer that the copy it does not run
+        ran and confirmed itself, state 3, holding that firmware removes the
+        note (protocol 1.4, section 34). Any other answer, an answer of
+        eight bytes, none, or a refusal leaves the note as it is. A device
+        before `OTHER_COPY_FROM` says nothing of that copy and is not asked,
+        nor is a device with no such note, and none is ever called
+        unfinished from its boot information."""
+        firmware, mine = unit.firmware(), version_of(unit.firmware())
+        if unit.updating or mine is None or mine < version_of(OTHER_COPY_FROM) \
+                or not self.notes.unfinished(unit.id, firmware, keep=True):
+            return
+        try:
+            boot = await unit.dev.boot_info()
+        except Exception:                                # noqa: BLE001
+            return
+        if boot.other_state == 3 and boot.other_version == firmware:
+            self.notes.clear(unit.id)
 
     async def _quiet_scan(self):
         """The scan stops listening before anything connects."""

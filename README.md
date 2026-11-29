@@ -37,9 +37,9 @@ Needs Python 3.11 or newer, the instrument API, and:
 The API is its own package, installed rather than found on a path, with its
 analyses, and the server needs aiohttp:
 
-    pip install 'intomind[analysis]>=1.4.4' aiohttp
+    pip install 'intomind[analysis]>=1.4.5' aiohttp
 
-The program needs the intomind library 1.4.4 or later.
+The program needs the intomind library 1.4.5 or later.
 
 ## Without the program
 
@@ -113,7 +113,8 @@ the value the device reports, read-only.
 
 The same rule decides whole panels. Electrode contact appears only on a device
 that reports lead-off detection, and the Model tab of BCI settings appears only on a device
-that reports a model. A panel for something the device cannot do is worse than
+that reports a model and, on a device that takes updates, only while that
+model runs. A panel for something the device cannot do is worse than
 no panel, because it reads as a fault in the device.
 
 A control a device claims and cannot use on its firmware is marked not
@@ -167,9 +168,9 @@ runs, and the model on a device with room for one, each beside what IntoMind
 offers or "Up to date". The model is shown by its name, Mu 171K, never by its
 id. Each button runs its whole update with no second press:
 
-- **Update the firmware to 1.4.6** writes the new firmware to both of the
-  device's copies: the one it does not run, then its backup. The device
-  restarts after each and is connected again by itself.
+- **Update the firmware to 1.4.7** writes the new firmware to both of the
+  device's copies, the one it runs and its backup. The device restarts
+  after each and is connected again by itself.
 - **Finish the update** shows when the backup copy does not hold the firmware
   the device runs yet, as after an update that stopped in its second step,
   and writes that copy alone. The section then reads "The update is not
@@ -221,7 +222,7 @@ takes updates connects and on Check again: `devices.json` lists each device
 it serves, with the folder its files are in and the hardware versions that
 folder's firmware is built for, and that folder's `latest.json`, such as
 `one/latest.json`, names the newest firmware and the model. The firmware is
-in `one/fw/1-4-6/` and the model in `model/mu-171k/`, each fetched only on a
+in `one/fw/1-4-7/` and the model in `model/mu-171k/`, each fetched only on a
 press. With no address set, the section says that no update source is set.
 
 Firmware is offered only to the device it is built for. A device whose
@@ -328,7 +329,8 @@ weights, each trained for one question. When the device has one, the Model
 tab of BCI settings lists its head slots, lets one be selected, and turns predictions on and
 off. Each output appears with the head that produced it. When the window
 behind an output had a gap or an electrode off, or the device skipped
-windows to keep up, the device flags the output and the page says so beside
+windows to keep up or, from firmware 1.4.7, made an output the host never
+got, the device flags the output and the page says so beside
 it.
 
 A device that claims the model cadence capability also reports how long one

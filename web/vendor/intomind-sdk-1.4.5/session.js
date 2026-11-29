@@ -20,7 +20,7 @@ import { CaptureError } from "./capture/errors.js";
 import { written } from "./capture/pyjson.js";
 import { roundHalfEven } from "./capture/edf.js";
 import { slotRefusal } from "./slot.js";
-import { JUDGES_FROM, cannotCheckContact, firmwareAtLeast } from "./firmware.js";
+import { JUDGES_FROM, MARKS_JUDGMENT_FROM, cannotCheckContact, firmwareAtLeast } from "./firmware.js";
 import { Take, collect, hostVersions, saveWith, stateGain, statedGain } from "./capture/record.js";
 /** Something a caller asked of a device that the device has not offered. */
 export class SessionError extends Error {
@@ -111,8 +111,10 @@ export class Batch {
      * until a batch whose last sample is the round(0.512 * rate)th or later,
      * counted from the stream's first sample, or from the first sample after a
      * break in the sample index before then; that batch and every one after it
-     * carry one. Detection was running for such samples all the same. See
-     * `leadoffJudged`.
+     * carry one. Detection was running for such samples all the same. From
+     * firmware 1.4.7 the device says in each packet whether its bits are a
+     * judgment, and the rows of a batch carry a verdict when its packet says
+     * so, with no count kept here. See `leadoffJudged`.
      */
     judgedFrom;
     /** Build from decoded fields. `Session` is what calls this. */
@@ -443,7 +445,8 @@ export class Session {
      * Start a fresh epoch of the sample index: the device gives index 1 to the
      * oldest sample it has not yet sent, or with none waiting to the next it
      * takes, and numbers every later sample on from there. In the synthetic
-     * signal that sample is index 0.
+     * signal that sample is index 1 as well from firmware 1.4.7, and was
+     * index 0 before it.
      */
     resetEpoch() {
         this.#previous = null;
@@ -827,6 +830,13 @@ export class Session {
      * on, every packet carries one, since the device keeps its last verdict
      * through a break. A stream this session did not start is taken as judged
      * throughout, since nothing here says where it began.
+     *
+     * From firmware 1.4.7 the device says in each packet whether its bits are
+     * a judgment, in data flag bit 5 (protocol 1.4, section 28.3): its first
+     * judgment comes later than 0.512 s when the device has to start its
+     * 0.512 s over for a reason of its own, which no host can see. So for
+     * such a device the packet's own word is the answer, in a stream this
+     * session started or not, and no count is kept.
      */
     #judged(packet, gap, info) {
         if (this.#streamPending) {
@@ -841,6 +851,8 @@ export class Session {
             return true;
         if (cannotCheckContact(info.firmware) !== null)
             return false;
+        if (firmwareAtLeast(info.firmware, MARKS_JUDGMENT_FROM))
+            return packet.leadoffJudged;
         if (start === null || !packet.sps || !firmwareAtLeast(info.firmware, JUDGES_FROM))
             return true;
         // Where the packet's last sample falls in the block, the block's first

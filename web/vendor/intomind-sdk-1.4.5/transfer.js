@@ -31,8 +31,10 @@
  * with writes lost on the way, which the transfer carries on from. When a
  * write is refused, or a progress check shows a checksum that does not
  * match, a count not moving, or a device that failed the transfer at its
- * first 32 bytes with a checksum that is not ours over the file up to the end
- * of the write that carried its 32nd byte, the transfer starts the file
+ * first 32 bytes with a checksum that is neither ours over those 32 bytes,
+ * which a device with firmware 1.4.7 or later gives, nor ours over the file
+ * up to the end of the write that carried its 32nd byte, which an earlier
+ * one gives (protocol 1.4, section 29.3), the transfer starts the file
  * again at the next smaller of 101 and 20, each held to the
  * device's limit: it aborts what the device holds, starts again, and sends
  * from the count the device's answer to START gives, which after an ABORT
@@ -149,8 +151,9 @@ export class ChecksumMismatch extends TransferError {
  * once, so the device says why, and it ends here, or as `Refused` with the
  * device's status when the device's answer to that finish gives no verdict
  * or a verdict that says verified. One failed at its first 32 bytes with a
- * checksum that is not ours over the writes that carried them starts the
- * file again at the next smaller size instead, where one remains.
+ * checksum that is neither ours over those bytes nor ours over the writes
+ * that carried them starts the file again at the next smaller size instead,
+ * where one remains.
  */
 export class Rejected extends TransferError {
     /** Always "Rejected". */
@@ -316,8 +319,10 @@ export class Transfer {
      * null otherwise: a count not advancing or a checksum over the device's
      * count not matching, in the words it ends in where no smaller size
      * remains, or, for a device that failed the transfer at its first 32 bytes,
-     * a checksum not matching over the file up to the end of the write that
-     * carried its 32nd byte. A link that goes down during that ABORT ends the
+     * a checksum matching ours neither over those 32 bytes nor over the file
+     * up to the end of the write that carried its 32nd byte. The error gives
+     * the two checksums over that write. A link that goes down during that
+     * ABORT ends the
      * transfer in this error, as the Python library's transfer ends.
      */
     get smallerBecause() {
@@ -429,15 +434,20 @@ export class Transfer {
             if (q.stateName === "failed") {
                 // The device stopped taking this transfer, as it does at the first
                 // bytes of an image built for its other slot, and holds its verdict.
-                // Failed at its 32nd byte, where it judges an image's envelope, with
-                // a checksum that is not ours over the writes that carried that
-                // byte, it judged an envelope that is not the one sent: the writes
-                // did not arrive whole, and the file starts again at a smaller size,
-                // where one remains. Otherwise its answer to FINISH gives its
-                // verdict, and the transfer stops there with the device's reason.
+                // Failed at its 32nd byte, where it judges an image's envelope, its
+                // checksum covers the envelope's 32 bytes from firmware 1.4.7, and
+                // before it the whole of the write that carried the 32nd (protocol
+                // 1.4, section 29.3). One that is ours over either says it judged
+                // the envelope that was sent. One that is neither judged an
+                // envelope that is not the one sent: the writes did not arrive
+                // whole, and the file starts again at a smaller size, where one
+                // remains. Otherwise its answer to FINISH gives its verdict, and the
+                // transfer stops there with the device's reason.
                 if (q.offset === ENVELOPE_LEN && this.#enveloped !== null) {
+                    const theirs = q.crc32 >>> 0;
+                    const envelope = crc32(image.subarray(0, ENVELOPE_LEN)) >>> 0;
                     const ours = crc32(image.subarray(0, this.#enveloped));
-                    if ((q.crc32 >>> 0) !== (ours >>> 0) && this.#smaller(new ChecksumMismatch(this.#enveloped, ours, q.crc32)))
+                    if (theirs !== envelope && theirs !== (ours >>> 0) && this.#smaller(new ChecksumMismatch(this.#enveloped, ours, q.crc32)))
                         return;
                 }
                 this.#failed = true;

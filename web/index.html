@@ -13,7 +13,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline' 'self' blob:; style-src 'unsafe-inline' 'self'; connect-src 'self' https://download.intomind.com https://feedback.intomind.com; img-src 'self' data:">
 <!-- A file of a person's own imports the package by its name, as a file
      written for Node does, and gets the copy this page runs. -->
-<script type="importmap">{"imports":{"@intomind/sdk":"./vendor/intomind-sdk-1.4.4/index.js"}}</script>
+<script type="importmap">{"imports":{"@intomind/sdk":"./vendor/intomind-sdk-1.4.5/index.js"}}</script>
 <style>
 :root{--bg:#0e0f12;--pn:#16181d;--pn2:#1b1e25;--ln:#2a2e37;--fg:#dfe3ea;
 --mut:#8b93a1;--ok:#5fd08a;--warn:#e0b341;--err:#e0605e;--ac:#5aa9e6;--sb:#3a404c}
@@ -778,7 +778,7 @@ keepScreenOn();
    the same messages (`makeBrowserLink`, at the end). Everything else on this
    page is the same either way. The program answers its status on this
    page's own origin, and nothing else does. */
-const VENDOR='./vendor/intomind-sdk-1.4.4/index.js';
+const VENDOR='./vendor/intomind-sdk-1.4.5/index.js';
 /* Where the update flow reads what IntoMind offers and fetches its signed
    update files from when no program is behind the page. What it offers is
    read when a device that takes updates connects and when a person presses
@@ -886,7 +886,7 @@ function toast(title,body,cls){
 const FEEDBACK_SOURCE='https://feedback.intomind.com';
 /* COMMAND_CENTER_VERSION is this Command Center's own version, which every
    report carries. */
-const COMMAND_CENTER_VERSION='1.4.4';
+const COMMAND_CENTER_VERSION='1.4.5';
 const FEEDBACK_SAY={"link":"Report an issue or request a feature","title":"Report an issue or request a feature","ask":"What went wrong, or what should be added?","count":"{count} / 300","system":"Include my operating system and browser","device":"Include my device's firmware and model","send":"Send","cancel":"Cancel","error.button":"Report this as an issue","sent":"Sent. Thank you.","failed":"Could not send. Try again.","contact":"If you share your contact info we may follow up with you. We won't use this data for anything else.","email":"Email","name":"Name","updates":"Send me updates on IntoMind products","skip":"No thanks"};
 /* A report or a contact note is taken when IntoMind answers status 200 with
    {"ok": true}. Any other answer, or none within this many milliseconds,
@@ -2210,11 +2210,20 @@ function renderControls(ctl,a){
   const ca=$('#cfgApply'); if(ca)ca.onclick=applyConfig;
 }
 
+/* drawn(el) is the value a settings box was drawn with: its option marked
+   selected, the device's own value or unknown, or where none is marked the
+   first it may show, as a browser shows it. */
+const drawn=el=>{const o=Array.from(el.options||[]);return ((o.find(x=>x.defaultSelected)||o.find(x=>!x.disabled))||{}).value};
+/* Apply sends only what a person changed: a box whose value is not the one
+   it was drawn with. A box left as drawn is not sent, so a value the device
+   reports and nobody chose, as gain 1 while contact detection is on
+   (protocol 1.4, section 28.2), never goes back to it as a choice. With
+   nothing changed nothing is sent, and nothing is said. */
 async function applyConfig(){
   $('#cfgErr').textContent='';
   const body={};
   document.querySelectorAll('#devcfg select[data-k]').forEach(el=>{
-    if(el.value==='')return;
+    if(el.value===''||el.value===drawn(el))return;
     const v=el.value;
     /* Keyed by the control's own name, the one the device used. Booleans came
        out of the device as booleans and go back as booleans: the string
@@ -2222,6 +2231,7 @@ async function applyConfig(){
     body[el.dataset.k] = v==='true' ? true : v==='false' ? false
                        : isNaN(v) ? v : +v;
   });
+  if(!Object.keys(body).length)return;
   try{const r=await api('/api/config',body);
     log('device: '+JSON.stringify(r.applied),'ok');}
   catch(e){$('#cfgErr').textContent=e.message;toast('Could not apply settings',e.message,'err');}
@@ -2704,13 +2714,16 @@ $('#linkBtn').onclick=async()=>{
   finally{$('#linkBtn').disabled=false}};
 
 /* ------------------------------------------------------------- the model ---
-   Present only on a device that says it carries one. A head is weights, and
-   the library trains them from a recording; this page selects a head and turns
-   the output on, which is what a device can do from here. */
+   Present only on a device that says it carries one, and, on a device that
+   takes an update, only while its model runs, as the link last read it: from
+   firmware 1.4.7 a device whose model does not run still claims the model.
+   A head is weights, and the library trains them from a recording; this page
+   selects a head and turns the output on, which is what a device can do from
+   here. */
 let MODEL=null;
 function syncModelPanel(m){
   renderSiteHeads(m);
-  const has=!!((m.caps||{}).controls||{}).predictions;
+  const has=!!((m.caps||{}).controls||{}).predictions&&(!m.update||(m.update.installed||{}).model_runs===true);
   $('#modelCol').hidden=!has;
   if(!has){MODEL=null;PIN=null;$('#modelBody').innerHTML='';$('#pinBox').hidden=true;return}
   if(!MODEL&&!updatingNow(m)){PIN=null;$('#pinBox').hidden=true;loadModel()}
@@ -2870,7 +2883,7 @@ function renderPrediction(p){
   const flags=[p.input_source==='synthetic'?'generated signal, describes no one':null,
                p.gap_in_window?'gap in window':null,
                p.leadoff_in_window?'electrode off in window':null,
-               p.duty_reduced?'the device skipped windows to keep up':null].filter(Boolean);
+               p.duty_reduced?'windows before this one are missing':null].filter(Boolean);
   el.innerHTML=`<div class=kv><span class=k>${esc(head&&head.name?head.name
       :'slot '+p.head_slot)}</span><span class=v>`
     +p.outputs.map(v=>v.toFixed(3)).join(' · ')+`</span></div>`
@@ -3631,7 +3644,7 @@ const UPDATE_SAY={
   asks:{"heads.one":"Change the model to {model}? This head in your slots was not trained with it, so it won't fit it: {heads}. It stays in its slot.","heads.many":"Change the model to {model}? These heads in your slots were not trained with it, so they won't fit it: {heads}. They stay in their slots."},
   steps:{"prefix":"Step {n} of 2. ","fetch.firmware":"Fetching firmware {to} from {site}.","send.first":"Sending firmware {to} to the device: {percent}%.","check.first":"The device is checking firmware {to}.","restart.first":"The device is restarting into firmware {to}. It connects again by itself.","send.backup":"Sending firmware {to} to the backup copy: {percent}%.","check.backup":"The device is checking its backup copy.","restart.backup":"The device is restarting once more. It connects again by itself.","wait":"The device has not come back yet. Keep it switched on and close by, then press Connect to carry on.","fetch.model":"Fetching model {model} from {site}.","send.model":"Sending model {model} to the device: {percent}%. Predictions wait until this is done.","check.model":"The device is checking model {model}.","restart.model":"The device is restarting with model {model}. It connects again by itself."},
   done:{"firmware":"Done. The device runs firmware {to}, and its backup copy holds {to} too.","model":"Done. The device runs model {model}."},
-  stops:{"battery":"Charge the device above 5%, or plug it in, before updating.","starting":"The device has not finished starting the firmware it runs. Disconnect it, connect it again, then press the button again.","fetch.firmware":"Could not fetch firmware {to} from {site}: {reason}. Nothing was sent to the device.","fetch.model":"Could not fetch model {model} from {site}: {reason}. Nothing was sent to the device.","fetch.firmware.plain":"Could not fetch firmware {to} from {site}. Nothing was sent to the device.","fetch.model.plain":"Could not fetch model {model} from {site}. Nothing was sent to the device.","send.first":"The update stopped while firmware {to} was being sent: {reason}. The device runs firmware {was} as before. Press Update the firmware to {to} to carry on.","refused.first":"The device refused firmware {to}: {reason}. It runs firmware {was} as before.","restart.first":"The device holds firmware {to} but did not restart into it: {reason}. It runs firmware {was}. Press Update the firmware to {to} to try again.","unanswered.firmware":"The device holds firmware {to} and starts it the next time it is switched on. Switch it off and on, then press Connect to carry on.","back.first":"The device went back to firmware {was}: firmware {to} did not start. Press Update the firmware to {to} to try again.","same.first":"The device restarted and still runs firmware {was}. Press Update the firmware to {to} to try again.","other":"The device runs firmware {now}, not {to}.","unfinished":"The device runs firmware {to}. The update is not finished: {reason}. Press Finish the update.","starting.after":"The device runs firmware {to} but has not finished starting it. Disconnect it, connect it again, then press Finish the update.","model.unchanged":"The update stopped before the model on the device was changed: {reason}. The device runs its model as before.","unanswered.model":"The device holds model {model} and starts it the next time it is switched on. Switch it off and on, then press Connect to carry on.","model.broken":"The update stopped while model {model} was being sent: {reason}. The model on the device does not run until a model is installed. Recording and streaming work as before. Press Install model {model}.","model.restart":"The device restarted, and model {model} does not run. Press Install model {model} to send it again."},
+  stops:{"battery":"Charge the device above 5%, or plug it in, before updating.","starting":"The device has not finished starting the firmware it runs. Disconnect it, connect it again, then press the button again.","fetch.firmware":"Could not fetch firmware {to} from {site}: {reason}. Nothing was sent to the device.","fetch.model":"Could not fetch model {model} from {site}: {reason}. Nothing was sent to the device.","fetch.firmware.plain":"Could not fetch firmware {to} from {site}. Nothing was sent to the device.","fetch.model.plain":"Could not fetch model {model} from {site}. Nothing was sent to the device.","send.first":"The update stopped while firmware {to} was being sent: {reason}. The device runs firmware {was} as before. Press Update the firmware to {to} to carry on.","refused.first":"The device refused firmware {to}: {reason}. It runs firmware {was} as before.","restart.first":"The device holds firmware {to} but did not restart into it: {reason}. It runs firmware {was}. Press Update the firmware to {to} to try again.","unanswered.firmware":"The device holds firmware {to} and starts it the next time it is switched on. Switch it off and on, then press Connect to carry on.","back.first":"The device went back to firmware {was}: firmware {to} did not start. Press Update the firmware to {to} to try again.","same.first":"The device restarted and still runs firmware {was}. Press Update the firmware to {to} to try again.","other":"The device runs firmware {now}, not {to}.","unfinished":"The device runs firmware {to}. The update is not finished: {reason}. Press Finish the update.","starting.after":"The device runs firmware {to} but has not finished starting it. Disconnect it, connect it again, then press Finish the update.","model.unchanged":"The update stopped before the model on the device was changed: {reason}. The device runs its model as before.","unanswered.model":"The device holds model {model} and starts it the next time it is switched on. Switch it off and on, then press Connect to carry on.","model.broken":"The update stopped while model {model} was being sent: {reason}. The model on the device does not run until a model is installed. Recording and streaming from the electrodes work as before. Press Install model {model}.","model.restart":"The device restarted, and model {model} does not run. Press Install model {model} to send it again."},
   holds:{"other":"{name} is taking an update. Wait until it ends.","tab":"{name} is taking an update in another tab. Wait until it ends.","disconnect.firmware":"{name} is taking an update. Disconnect anyway? The update stops, and the device keeps running the firmware it runs now.","disconnect.model":"{name} is taking an update. Disconnect anyway? The update stops, and the model on the device may not run until it is installed again."},
   heads:{"from":"Heads from IntoMind","source":"A head from IntoMind: {name}","fetch":"Could not fetch head {name} from {site}: {reason}.","fetch.plain":"Could not fetch head {name} from {site}."},
   states:{"updating":"Taking an update","restarting":"Restarting for an update"},
@@ -3652,6 +3665,21 @@ function makeBrowserLink(pkg,env){
     model_cadence:'model_interval',bias:'bias'};
   const ONE_MODEL='the device runs one AI model at a time: the generator behind the synthetic '
     +'signal, or the foundation model behind embeddings and predictions';
+  /* From firmware 1.4.7 synthetic mode and lead-off detection exclude each
+     other (protocol 1.4, section 32.2), and the generator travels with the
+     model's weights (section 32.3): said, as the program says them, when
+     the synthetic signal is refused while contact detection is on, when
+     contact detection is refused while the synthetic signal is the source,
+     and when the synthetic signal, or a stream of it, is refused as
+     unsupported by a device that claims it and whose model does not run. */
+  const NO_SYNTHETIC_WITH_CONTACT='the device does not generate the synthetic signal while contact detection is on, '
+    +'because detection measures the electrodes and the synthetic signal does not come from them. '
+    +'Turn contact detection off first';
+  const NO_CONTACT_WITH_SYNTHETIC='the device does not check contact while its signal source is the synthetic signal, '
+    +'because a check measures the electrodes and the synthetic signal does not come from them. '
+    +'Choose another signal source first';
+  const NO_SYNTHETIC_WITHOUT_MODEL='the generator behind the synthetic signal is installed with the model, and the '
+    +'model on the device does not run. Install the model first';
   const NOT_STREAMING='the device sends its encoder\'s output only while it streams, and it is not streaming now';
   const UNPLUG_TO_RECORD='The device is plugged in, and it does not record on USB power. Unplug it to record.';
   const USB_STOPPED='The device was plugged in, so it stopped recording: it does not record '
@@ -3672,6 +3700,10 @@ function makeBrowserLink(pkg,env){
      model, as the program's MODEL_FIRMWARE. On older firmware the model's
      line shows, and no model's update starts. */
   const MODEL_FIRMWARE='1.4.7';
+  /* The first firmware whose boot information says what the copy the
+     device does not run holds (protocol 1.4, section 34), as the program's
+     OTHER_COPY_FROM. A device before it says nothing of that copy. */
+  const OTHER_COPY_FROM='1.4.7';
   const NO_UPDATE_SOURCE='No update source is set.';
   const BATTERY_FLOOR=5;
   const TIMES={fetch:60,drop:15,boot:3,first:1,longest:8,listen:15,limit:60,...(env.updateTimes||{})};
@@ -4364,8 +4396,17 @@ function makeBrowserLink(pkg,env){
 
   async function start(d,samplesPerPacket){
     try{await d.link.start(samplesPerPacket===undefined?{}:{samplesPerPacket})}
-    catch(e){if(/status 7\b/.test(String(e.message)))throw runtime(UNPLUG_TO_RECORD);throw e}
+    catch(e){
+      if(/status 7\b/.test(String(e.message)))throw runtime(UNPLUG_TO_RECORD);
+      if(/status 2\b/.test(String(e.message))&&actualState(d).signal_source==='synthetic'&&noGenerator(d))
+        throw runtime(NO_SYNTHETIC_WITHOUT_MODEL);
+      throw e;
+    }
   }
+  /* Whether the device claims the synthetic signal and its model does not
+     run, as the page last read the model: from firmware 1.4.7 the
+     generator behind the signal travels with the model's weights. */
+  const noGenerator=d=>d.link.session.can('synthetic')&&d.modelRuns===false;
   /* Stream for the trace without recording. The device is the truth about
      streaming, not this page's flag. */
   async function setLive(d,on){
@@ -4452,7 +4493,8 @@ function makeBrowserLink(pkg,env){
       await remove(d);
       throw new Error(NO_ANSWER);
     }
-    if(d.moved){d.link.disconnect().catch(()=>{});d.connecting=false;emitAll();throw new Error(MOVED)}
+    // Moved to another tab while connecting: this tab lets go as taken() does.
+    if(d.moved){try{d.chosen.gatt&&d.chosen.gatt.disconnect()}catch(_){}d.link.disconnect().catch(()=>{});d.connecting=false;emitAll();throw new Error(MOVED)}
     d.free=free;
     try{await ready(d)}finally{d.connecting=false;emitAll()}
     return d;
@@ -4507,12 +4549,30 @@ function makeBrowserLink(pkg,env){
     // Connected again during its update, which carries on from here: its
     // stream is not started, and nothing else is asked of it.
     if(during&&updating(d)){d.update.back();emitAll();return}
+    await dropContradictedNote(d);
     if(source()&&link.session.can('update'))checkLatest();
     try{await setLive(d,true)}catch(e){
       // A device plugged in is in its own state, and streams once the cable is out.
       if(said(e)===UNPLUG_TO_RECORD)d.paused=true;
       emit({type:'note',text:'could not start the device\'s stream: '+said(e),device:d.id});
     }
+  }
+  /* The note that a device's backup copy is unfinished, dropped where the
+     device says otherwise, as the program's `drop_contradicted_note` drops
+     it. A device that connects with no update of it running, holding a note
+     for the firmware it runs, is asked for its boot information once, and
+     an answer that the copy it does not run ran and confirmed itself, state
+     3, holding that firmware removes the note (protocol 1.4, section 34).
+     Any other answer, an answer of eight bytes, none, or a refusal leaves
+     the note as it is. A device before OTHER_COPY_FROM says nothing of that
+     copy and is not asked, nor is a device with no such note, and none is
+     ever called unfinished from its boot information. */
+  async function dropContradictedNote(d){
+    const fw=d.link.info.firmwareString, v=versionOf(fw);
+    if(!d.hw||updating(d)||!v||newerThan(versionOf(OTHER_COPY_FROM),v)||!unfinished(d.hw,fw,true))return;
+    let b;
+    try{b=P.decodeBootInfo(await ask(d,d.link.session.getBootInfo()))}catch(_){return}
+    if(b.otherState===3&&b.otherVersion===fw)clearNote(d.hw);
   }
   /* The model a device runs, and whether it works, on a device that takes
      an update or claims a model. One that claims no model, one that
@@ -4598,14 +4658,17 @@ function makeBrowserLink(pkg,env){
     await remove(d);
   }
   /* Another tab took a device. Nothing is said to the device, which is that
-     tab's now, and once its link here is dropped the page says so. */
+     tab's now, and once its link here is dropped the page says so. This
+     tab's own hold on the link ends first, through the browser, so the
+     package finds the link down and does not ask the device to end it,
+     which from firmware 1.4.7 would end it for the tab that holds it. */
   function taken(d){
     d.free=null; d.moved=true; d.reconnecting=false;
     const link=d.link;
     endRunsWithoutFlow(d);
     clear(d,MOVED);
     const say=()=>{emit({type:'error',text:MOVED,device:d.id});emitAll()};
-    if(link)link.disconnect().catch(()=>{}).then(say,say);
+    if(link){try{d.chosen.gatt&&d.chosen.gatt.disconnect()}catch(_){}link.disconnect().catch(()=>{}).then(say,say)}
     else say();
   }
 
@@ -4667,8 +4730,18 @@ function makeBrowserLink(pkg,env){
     if(!control||control.supported!==false)return null;
     return String(control.why||'this device cannot check electrode contact');
   }
+  /* Lead-off detection on or off, as the device takes it. Turned on while
+     the synthetic signal is the source, the device refuses it busy from
+     firmware 1.4.7, and that is said in words. */
+  async function setLeadoff(d,on){
+    try{await d.link.setLeadoff(on)}
+    catch(e){
+      if(on&&actualState(d).signal_source==='synthetic'&&/status 3\b/.test(String(e.message)))throw runtime(NO_CONTACT_WITH_SYNTHETIC);
+      throw e;
+    }
+  }
   async function setContactDetection(d,on){
-    await d.link.setLeadoff(on);
+    await setLeadoff(d,on);
     // The bits the device sent before detection was on read 0 and say
     // nothing of contact, so contact is judged from what it sends after.
     if(on){d.loff=[];d.unjudged=0}
@@ -4678,7 +4751,13 @@ function makeBrowserLink(pkg,env){
   }
   async function applySettings(d,settings){
     const applied={}, link=d.link;
-    if('leadoff' in settings){
+    // Turned on in the same apply as the signal source, contact detection
+    // goes after the source, as the program sends it: from firmware 1.4.7
+    // the device does not check contact while the synthetic signal is the
+    // source, nor generate that signal while it checks contact, so
+    // detection off goes before the source and on after it.
+    const leadoffAfter='leadoff' in settings&&'signal_source' in settings&&turnedOn(settings.leadoff);
+    if('leadoff' in settings&&!leadoffAfter){
       const on=turnedOn(settings.leadoff);
       await setContactDetection(d,on); applied.leadoff=on;
     }
@@ -4689,11 +4768,17 @@ function makeBrowserLink(pkg,env){
       if(own(P.MODES,src)===undefined)throw runtime(`the signal source is ${either(Object.keys(P.MODES).map(m=>own(SIGNAL_WORDS,m)||m))}, not "${src}"`);
       try{await link.setMode(P.MODES[src])}
       catch(e){
+        // Busy with contact detection on, from firmware 1.4.7, and
+        // otherwise busy with the foundation model; unsupported, on a
+        // device that claims the signal, while its model does not run.
         if(src==='synthetic'&&/status 3\b/.test(String(e.message)))
-          throw runtime(`${ONE_MODEL}. Turn predictions off, and let any embeddings collection finish, first`);
+          throw runtime(actualState(d).leadoff===true?NO_SYNTHETIC_WITH_CONTACT
+            :`${ONE_MODEL}. Turn predictions off, and let any embeddings collection finish, first`);
+        if(src==='synthetic'&&/status 2\b/.test(String(e.message))&&noGenerator(d))throw runtime(NO_SYNTHETIC_WITHOUT_MODEL);
         throw e;
       }
       applied.signal_source=src;
+      if(leadoffAfter){await setContactDetection(d,true);applied.leadoff=true}
     }
     if('bias' in settings){
       // Refused for a device that drives no bias electrode, and for a mode the
@@ -4785,7 +4870,7 @@ function makeBrowserLink(pkg,env){
     const link=d.link, wasLive=d.live||link.session.streaming;
     const leadoff=async on=>{
       if(link.session.streaming){try{await link.stop()}catch(_){}await new Promise(r=>env.setTimeout(r,50))}
-      await link.setLeadoff(on);
+      await setLeadoff(d,on);
     };
     let loff=[];
     try{
@@ -5033,15 +5118,15 @@ function makeBrowserLink(pkg,env){
   }
   const pause=ms=>new Promise(r=>env.setTimeout(r,ms));
   const values=(flow,more)=>({to:flow.to,was:flow.was,model:flow.modelName,site:siteOf(),...(more||{})});
-  const stopWith=(flow,key,more)=>{throw new Stopped(sayUpdate('stops',key,values(flow,more)))};
+  const stopWith=(flow,key,more)=>{flow.stopKey=key;throw new Stopped(sayUpdate('stops',key,values(flow,more)))};
   const show=(flow,key,more)=>{flow.said=flow.prefix+sayUpdate('steps',key,values(flow,more));emitAll()};
   const going=flow=>{if(flow.calledOff)throw new Stopped('')};
   /* What a stop says that came before a restart, by the update and its pass. */
   function sendingStop(flow,refused,reason,first){
     const v=values(flow,{reason:sayUpdate('reasons',reason)});
-    if(flow.what==='model')return sayUpdate('stops',flow.install?'model.broken':'model.unchanged',v);
-    if(!first)return sayUpdate('stops','unfinished',v);
-    return sayUpdate('stops',refused?'refused.first':'send.first',v);
+    flow.stopKey=flow.what==='model'?(flow.install?'model.broken':'model.unchanged')
+      :!first?'unfinished':refused?'refused.first':'send.first';
+    return sayUpdate('stops',flow.stopKey,v);
   }
   /* Where on the site a file is, as the program's `update_path` and
      `head_path` say: the firmware in the folder the site's list names for
@@ -5114,8 +5199,13 @@ function makeBrowserLink(pkg,env){
       if(!flow.calledOff){
         // The stream starts again if it ran at the press, and a head other
         // than the built-in, selected at the press, is said to be selected
-        // no more once a restart selected the built-in.
-        if(flow.streamed&&connected(d)){try{await setLive(d,true)}catch(_){}}
+        // no more once a restart selected the built-in. After a model's
+        // update that stopped while the model was being sent, a stream that
+        // cannot start again is said as one that cannot start when a device
+        // connects is said: from firmware 1.4.7 the synthetic signal does
+        // not run without the model.
+        if(flow.streamed&&connected(d)){try{await setLive(d,true)}catch(e){
+          if(flow.stopKey==='model.broken')emit({type:'note',text:'could not start the device\'s stream: '+said(e),device:d.id})}}
         flow.headNote=flow.restarted&&flow.head!=null&&flow.head!==0;
         emitAll();
       }
@@ -5329,13 +5419,15 @@ function makeBrowserLink(pkg,env){
      was, and after it the model is asked whether it runs. Installing, the
      same press sends the same START: after a link that dropped nothing was
      aborted, and the device carries on from its count; after the package's
-     abort the device is sent the file from the start. */
+     abort the device is sent the file from the start. A model it says does
+     not run is what the page last read of it, which the Model tab and the
+     update follow. */
   async function modelStopped(d,flow,e){
     const why=sayUpdate('reasons',stopReason(e,connected(d))[1]);
     if(flow.install)stopWith(flow,'model.broken',{reason:why});
     if(e instanceof pkg.Refused&&e.op==='start')stopWith(flow,'model.unchanged',{reason:why});
     let runs=false;
-    if(connected(d))try{runs=(await d.link.modelInfo()).modelStateName==='ready'}catch(_){runs=false}
+    if(connected(d))try{runs=(await d.link.modelInfo()).modelStateName==='ready';if(!runs){d.modelRuns=false;d.modelId=null}}catch(_){runs=false}
     stopWith(flow,runs?'model.unchanged':'model.broken',{reason:why});
   }
   /* -------------------------------------------------- recordings, kept here */
